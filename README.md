@@ -1,0 +1,22 @@
+# Card counting trainer
+
+A Next.js + Tailwind web app for getting good at Hi-Lo card counting in blackjack.
+
+| Section | What it does |
+| --- | --- |
+| Basic strategy drills | Starting hand vs dealer up card. Instant correction, score and missed hands at the end. |
+| Deviation charts | Easy / medium / hard index charts. Learn mode, and a fill-the-chart quiz checked at the end. |
+| Deviation drills | Hands with the true count, or running count + decks left, played by the index chart. |
+| Count and decks trainer | Auto-dealt rounds with a shoe and discard tray picture. Asks running count and decks left (1 or ½ deck precision) on a schedule. |
+| All-in-one table | A table with other players: bet by the count, insure and play by the indices. |
+| EV and risk of ruin | Game rules + spread + bankroll → EV/hour, SD, risk of ruin, true count frequencies. |
+
+Table rules (decks, H17/S17, DAS, surrender) are set from the gear in the header and saved in the browser.
+
+Index plays live in `src/lib/deviations.ts` (Hi-Lo, multi-deck). Basic strategy is in `src/lib/strategy.ts`.
+Cards are from [letele/playing-cards](https://github.com/letele/playing-cards).
+
+```bash
+npm install
+npm run dev
+```

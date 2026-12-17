@@ -1,0 +1,182 @@
+"use client";
+
+import { Calculator, Loader2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { type Betting, type EvResult, type Game, RAMP_LABELS, simulate } from "@/lib/ev";
+
+const money = (x: number) => `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: Math.abs(x) < 100 ? 2 : 0 })}`;
+const pct = (x: number, d = 2) => `${(x * 100).toFixed(d)}%`;
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex items-center justify-between gap-3 text-sm">
+      <span className="text-white/60">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Num({ value, onChange, step = 1, min = 0, className = "w-24" }: { value: number; onChange: (v: number) => void; step?: number; min?: number; className?: string }) {
+  return (
+    <input
+      type="number"
+      value={value}
+      step={step}
+      min={min}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className={`${className} rounded-lg bg-white/10 px-2 py-1 text-right font-mono outline-none focus:ring-2 focus:ring-emerald-500`}
+    />
+  );
+}
+
+function Seg<T extends string | number | boolean>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex gap-1">
+      {options.map(([v, l]) => (
+        <button key={String(v)} type="button" onClick={() => onChange(v)} className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${value === v ? "bg-emerald-600" : "bg-white/10 text-white/60"}`}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "good" | "bad" }) {
+  return (
+    <div className="rounded-xl bg-white/5 p-3">
+      <div className="text-xs text-white/50">{label}</div>
+      <div className={`font-mono text-xl font-bold ${tone === "good" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : ""}`}>{value}</div>
+    </div>
+  );
+}
+
+export function EvCalculator() {
+  const [game, setGame] = useState<Game>({
+    decks: 6,
+    penetration: 0.75,
+    h17: false,
+    das: true,
+    surrender: true,
+    resplitAces: false,
+    maxHands: 4,
+    payout: 1.5,
+    players: 2,
+  });
+  const [bet, setBet] = useState<Betting>({ unit: 25, ramp: [1, 1, 2, 4, 6, 8, 8], bankroll: 10000, roundsPerHour: 100 });
+  const [result, setResult] = useState<EvResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const g = (p: Partial<Game>) => setGame((x) => ({ ...x, ...p }));
+  const b = (p: Partial<Betting>) => setBet((x) => ({ ...x, ...p }));
+
+  const run = () => {
+    setBusy(true);
+    setTimeout(() => {
+      setResult(simulate(game, bet, Math.round(18000 / game.decks)));
+      setBusy(false);
+    }, 20);
+  };
+
+  const maxFreq = result ? Math.max(...result.buckets.map((k) => k.freq)) : 1;
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      <h1 className="text-2xl font-bold">EV and risk of ruin</h1>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="panel space-y-2.5">
+          <h2 className="font-semibold">Game</h2>
+          <Field label="Decks">
+            <Seg value={game.decks} options={[1, 2, 4, 6, 8].map((n) => [n, String(n)])} onChange={(v) => g({ decks: v })} />
+          </Field>
+          <Field label={`Penetration ${Math.round(game.penetration * 100)}%`}>
+            <input type="range" min={0.5} max={0.9} step={0.05} value={game.penetration} onChange={(e) => g({ penetration: Number(e.target.value) })} className="w-40 accent-emerald-500" />
+          </Field>
+          <Field label="Dealer soft 17">
+            <Seg value={game.h17} options={[[false, "Stands"], [true, "Hits"]]} onChange={(v) => g({ h17: v })} />
+          </Field>
+          <Field label="Blackjack pays">
+            <Seg value={game.payout} options={[[1.5, "3:2"], [1.2, "6:5"]]} onChange={(v) => g({ payout: v })} />
+          </Field>
+          <Field label="Double after split">
+            <Seg value={game.das} options={[[true, "Yes"], [false, "No"]]} onChange={(v) => g({ das: v })} />
+          </Field>
+          <Field label="Late surrender">
+            <Seg value={game.surrender} options={[[true, "Yes"], [false, "No"]]} onChange={(v) => g({ surrender: v })} />
+          </Field>
+          <Field label="Resplit aces">
+            <Seg value={game.resplitAces} options={[[true, "Yes"], [false, "No"]]} onChange={(v) => g({ resplitAces: v })} />
+          </Field>
+          <Field label="Split up to">
+            <Seg value={game.maxHands} options={[[2, "2"], [3, "3"], [4, "4"]]} onChange={(v) => g({ maxHands: v })} />
+          </Field>
+          <Field label="Other players">
+            <Seg value={game.players} options={[0, 1, 2, 3, 4, 5, 6].map((n) => [n, String(n)])} onChange={(v) => g({ players: v })} />
+          </Field>
+        </div>
+        <div className="panel space-y-2.5">
+          <h2 className="font-semibold">Money</h2>
+          <Field label="Table min (1 unit, $)">
+            <Num value={bet.unit} onChange={(v) => b({ unit: v })} step={5} />
+          </Field>
+          <Field label="Bankroll ($)">
+            <Num value={bet.bankroll} onChange={(v) => b({ bankroll: v })} step={1000} className="w-28" />
+          </Field>
+          <Field label="Rounds per hour">
+            <Num value={bet.roundsPerHour} onChange={(v) => b({ roundsPerHour: v })} step={10} />
+          </Field>
+          <div className="pt-2">
+            <div className="mb-1 text-sm text-white/60">Bet spread (units by true count, 0 = sit out)</div>
+            <div className="grid grid-cols-7 gap-1 text-center">
+              {RAMP_LABELS.map((l, i) => (
+                <div key={l}>
+                  <div className="font-mono text-xs text-white/50">{l}</div>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bet.ramp[i]}
+                    onChange={(e) => b({ ramp: bet.ramp.map((x, j) => (j === i ? Number(e.target.value) : x)) })}
+                    className="w-full rounded-lg bg-white/10 py-1 text-center font-mono outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+          <button type="button" className="btn-primary mt-3 w-full" onClick={run} disabled={busy}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <Calculator className="size-4" />} Calculate
+          </button>
+        </div>
+      </div>
+
+      {result && (
+        <div className="panel space-y-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="EV per hour" value={money(result.evPerHour)} tone={result.evPerHour > 0 ? "good" : "bad"} />
+            <Stat label="SD per hour" value={money(result.sdPerHour)} />
+            <Stat label="Risk of ruin" value={pct(result.ror, 1)} tone={result.ror < 0.05 ? "good" : result.ror > 0.2 ? "bad" : undefined} />
+            <Stat label="Your edge" value={pct(result.advantage)} tone={result.advantage > 0 ? "good" : "bad"} />
+            <Stat label="Off the top edge" value={pct(result.base)} />
+            <Stat label="Average bet" value={money(result.avgBet)} />
+            <Stat label="EV per round" value={money(result.evPerRound)} />
+            <Stat label="N0 (rounds)" value={Number.isFinite(result.n0) ? Math.round(result.n0).toLocaleString() : "∞"} />
+          </div>
+          <div>
+            <div className="mb-2 text-sm text-white/60">How often each true count comes up, with your edge and bet there</div>
+            <div className="flex h-48 items-end gap-1">
+              {result.buckets.map((k) => (
+                <div key={k.tc} className="flex flex-1 flex-col items-center justify-end gap-1" title={`TC ${k.tc}: ${pct(k.freq, 1)} of rounds, edge ${pct(k.edge)}, bet ${k.units}u`}>
+                  <div className="font-mono text-[10px] text-white/50">{pct(k.freq, 1)}</div>
+                  <div className={`w-full rounded-t ${k.edge > 0 ? "bg-emerald-500" : "bg-rose-500/70"}`} style={{ height: `${(k.freq / maxFreq) * 120}px` }} />
+                  <div className="font-mono text-xs">{k.tc > 0 ? `+${k.tc}` : k.tc}</div>
+                  <div className="font-mono text-[10px] text-amber-300">{k.units}u</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-white/40">
+            Model: off-the-top edge from rule effects, about +0.5% per true count, variance of 1.32 units² per hand, and true count frequencies from
+            simulating {Math.round(18000 / game.decks).toLocaleString()} shoes. Risk of ruin = e^(−2 · EV · bankroll ÷ variance). Treat the numbers as estimates.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
