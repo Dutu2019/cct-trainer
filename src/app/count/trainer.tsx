@@ -1,0 +1,336 @@
+"use client";
+
+import { Check, Eye, EyeOff, Pause, Play, Ruler, Square, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CardRow } from "@/components/PlayingCard";
+import { Shoe } from "@/components/Shoe";
+import { type Card, buildShoe, hiLo, randomInt } from "@/lib/cards";
+import { indexLabel } from "@/lib/deviations";
+import { DEALER, type TableEvent, autoRound } from "@/lib/table";
+import { useRules } from "@/lib/useRules";
+
+interface TableState {
+  seats: Card[][];
+  dealer: Card[];
+  holeHidden: boolean;
+}
+
+interface Quiz {
+  rc: number;
+  decksLeft: number;
+}
+
+interface QuizResult {
+  rcOk: boolean;
+  decksOk: boolean;
+  rc: number;
+  decksAnswer: number;
+  decksActual: number;
+  rcAnswer: number;
+}
+
+const PENETRATION = 0.75;
+
+function roundTo(x: number, step: number) {
+  return Math.round(x / step) * step;
+}
+
+export function CountTrainer() {
+  const [rules] = useRules();
+  const [speed, setSpeed] = useState(700); // ms per card
+  const [askEvery, setAskEvery] = useState(3); // rounds; 0 = random 1-5
+  const [precision, setPrecision] = useState<0.5 | 1>(0.5);
+  const [seatsN, setSeatsN] = useState(3);
+  const [marks, setMarks] = useState(false);
+  const [showCount, setShowCount] = useState(false);
+
+  const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [table, setTable] = useState<TableState>({ seats: [], dealer: [], holeHidden: true });
+  const [remaining, setRemaining] = useState(rules.decks * 52);
+  const [rc, setRc] = useState(0);
+  const [quiz, setQuiz] = useState<Quiz | null>(null);
+  const [result, setResult] = useState<QuizResult | null>(null);
+  const [rcInput, setRcInput] = useState("");
+  const [decksInput, setDecksInput] = useState<number | null>(null);
+  const [stats, setStats] = useState({ asked: 0, rc: 0, decks: 0 });
+  const [shuffled, setShuffled] = useState(false);
+
+  const shoeRef = useRef<Card[]>([]);
+  const posRef = useRef(0);
+  const eventsRef = useRef<TableEvent[]>([]);
+  const evIdx = useRef(0);
+  const roundsSinceAsk = useRef(0);
+  const nextAskAt = useRef(3);
+  const rcRef = useRef(0);
+  const holeRef = useRef<Card | null>(null);
+
+  const pickNextAsk = useCallback(() => {
+    nextAskAt.current = askEvery === 0 ? 1 + randomInt(5) : askEvery;
+  }, [askEvery]);
+
+  const newShoe = useCallback(() => {
+    shoeRef.current = buildShoe(rules.decks);
+    posRef.current = 0;
+    rcRef.current = 0;
+    setRc(0);
+    setRemaining(rules.decks * 52);
+  }, [rules.decks]);
+
+  const start = () => {
+    newShoe();
+    pickNextAsk();
+    roundsSinceAsk.current = 0;
+    eventsRef.current = [];
+    evIdx.current = 0;
+    setTable({ seats: Array.from({ length: seatsN }, () => []), dealer: [], holeHidden: true });
+    setStats({ asked: 0, rc: 0, decks: 0 });
+    setQuiz(null);
+    setResult(null);
+    setPaused(false);
+    setRunning(true);
+  };
+
+  const count = (c: Card) => {
+    rcRef.current += hiLo(c.rank);
+    setRc(rcRef.current);
+  };
+
+  // The dealing loop: one event per tick.
+  const tick = useCallback(() => {
+    if (evIdx.current >= eventsRef.current.length) {
+      // round over: maybe quiz, then start the next round
+      if (eventsRef.current.length > 0) {
+        roundsSinceAsk.current++;
+        if (roundsSinceAsk.current >= nextAskAt.current) {
+          roundsSinceAsk.current = 0;
+          pickNextAsk();
+          setQuiz({ rc: rcRef.current, decksLeft: (shoeRef.current.length - posRef.current) / 52 });
+          setRcInput("");
+          setDecksInput(null);
+          eventsRef.current = [];
+          return;
+        }
+      }
+      setShuffled(false);
+      const left = shoeRef.current.length - posRef.current;
+      if (posRef.current > shoeRef.current.length * PENETRATION || left < (seatsN + 1) * 7) {
+        newShoe();
+        setShuffled(true);
+      }
+      const { events, used } = autoRound(shoeRef.current, posRef.current, seatsN, rules);
+      posRef.current += used;
+      eventsRef.current = events;
+      evIdx.current = 0;
+      holeRef.current = null;
+      setTable({ seats: Array.from({ length: seatsN }, () => []), dealer: [], holeHidden: true });
+      return;
+    }
+    const ev = eventsRef.current[evIdx.current++];
+    if (ev.type === "reveal") {
+      if (holeRef.current) count(holeRef.current);
+      setTable((t) => ({ ...t, holeHidden: false }));
+      return;
+    }
+    if (ev.hidden) holeRef.current = ev.card;
+    else count(ev.card);
+    setRemaining((r) => r - 1);
+    setTable((t) =>
+      ev.seat === DEALER
+        ? { ...t, dealer: [...t.dealer, ev.card] }
+        : { ...t, seats: t.seats.map((s, i) => (i === ev.seat ? [...s, ev.card] : s)) },
+    );
+  }, [newShoe, pickNextAsk, rules, seatsN]);
+
+  useEffect(() => {
+    if (!running || paused || quiz) return;
+    const id = setInterval(tick, speed);
+    return () => clearInterval(id);
+  }, [running, paused, quiz, tick, speed]);
+
+  const submit = () => {
+    if (!quiz || decksInput === null || rcInput.trim() === "") return;
+    const rcAnswer = Number(rcInput);
+    const decksActual = quiz.decksLeft;
+    const rcOk = rcAnswer === quiz.rc;
+    const decksOk = Math.abs(decksInput - decksActual) <= precision / 2 + 1e-9;
+    setResult({ rcOk, decksOk, rc: quiz.rc, rcAnswer, decksAnswer: decksInput, decksActual });
+    setStats((s) => ({ asked: s.asked + 1, rc: s.rc + (rcOk ? 1 : 0), decks: s.decks + (decksOk ? 1 : 0) }));
+  };
+
+  const cont = () => {
+    setQuiz(null);
+    setResult(null);
+  };
+
+  useEffect(() => {
+    if (!quiz) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter") return;
+      if (result) cont();
+      else submit();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const deckOptions: number[] = [];
+  for (let x = precision; x <= rules.decks; x += precision) deckOptions.push(x);
+
+  const chip = (on: boolean) => `chip ${on ? "bg-emerald-600" : "bg-white/10 text-white/60"}`;
+
+  const settings = (
+    <div className="panel space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="w-28 text-sm text-white/50">Deal speed</span>
+        <input type="range" min={150} max={1500} step={50} value={1650 - speed} onChange={(e) => setSpeed(1650 - Number(e.target.value))} className="w-48 accent-emerald-500" />
+        <span className="font-mono text-sm">{(speed / 1000).toFixed(2)}s / card</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-28 text-sm text-white/50">Ask every</span>
+        {[1, 2, 3, 5, 8].map((n) => (
+          <button key={n} type="button" onClick={() => setAskEvery(n)} className={chip(askEvery === n)}>
+            {n} {n === 1 ? "round" : "rounds"}
+          </button>
+        ))}
+        <button type="button" onClick={() => setAskEvery(0)} className={chip(askEvery === 0)}>
+          Random
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-28 text-sm text-white/50">Decks precision</span>
+        <button type="button" onClick={() => setPrecision(0.5)} className={chip(precision === 0.5)}>
+          ½ deck
+        </button>
+        <button type="button" onClick={() => setPrecision(1)} className={chip(precision === 1)}>
+          1 deck
+        </button>
+      </div>
+      {!running && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-28 text-sm text-white/50">Players</span>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button key={n} type="button" onClick={() => setSeatsN(n)} className={chip(seatsN === n)}>
+              {n}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (!running) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-4">
+        <h1 className="text-2xl font-bold">Count and decks remaining</h1>
+        {settings}
+        <button type="button" className="btn-primary" onClick={start}>
+          <Play className="size-4" /> Start
+        </button>
+      </div>
+    );
+  }
+
+  const tc = remaining > 0 ? rc / (remaining / 52) : 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn-ghost" onClick={() => setPaused((p) => !p)} title={paused ? "Resume" : "Pause"}>
+          {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setRunning(false)} title="Stop">
+          <Square className="size-4" />
+        </button>
+        <button type="button" className={`btn-ghost ${marks ? "ring-2 ring-emerald-500" : ""}`} onClick={() => setMarks((m) => !m)} title="Deck ruler on the shoe">
+          <Ruler className="size-4" />
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setShowCount((s) => !s)} title="Show the count (cheat)">
+          {showCount ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+        {showCount && (
+          <span className="rounded-lg bg-black/40 px-3 py-1.5 font-mono text-sm">
+            RC {indexLabel(rc)} · {(remaining / 52).toFixed(1)}D · TC {tc.toFixed(1)}
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-3 font-mono text-sm">
+          <span title="Running count right">RC {stats.rc}/{stats.asked}</span>
+          <span title="Decks remaining right">Decks {stats.decks}/{stats.asked}</span>
+        </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+        <div className="felt flex min-h-[420px] flex-col justify-between rounded-[2rem] p-6">
+          <div className="flex flex-col items-center gap-2">
+            <CardRow cards={table.dealer} hideSecond={table.holeHidden} />
+            {shuffled && <div className="text-sm text-amber-300">New shoe, count starts at 0</div>}
+          </div>
+          <div className="flex flex-wrap items-end justify-center gap-6">
+            {table.seats.map((s, i) => (
+              <div key={i} className="flex min-h-28 min-w-20 items-end justify-center rounded-xl border border-white/10 p-2">
+                <CardRow cards={s} />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div className="panel">
+            <Shoe decks={rules.decks} remaining={remaining} marks={marks} className="w-full" />
+          </div>
+          {quiz && (
+            <div className="panel space-y-3">
+              {!result ? (
+                <>
+                  <label className="block">
+                    <span className="text-sm text-white/60">Running count</span>
+                    <input
+                      autoFocus
+                      type="number"
+                      inputMode="numeric"
+                      value={rcInput}
+                      onChange={(e) => setRcInput(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-white/10 px-3 py-2 font-mono text-2xl outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </label>
+                  <div>
+                    <span className="text-sm text-white/60">Decks remaining</span>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {deckOptions.map((d) => (
+                        <button key={d} type="button" onClick={() => setDecksInput(d)} className={`w-12 rounded-lg py-1.5 font-mono text-sm ${decksInput === d ? "bg-emerald-600" : "bg-white/10"}`}>
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button type="button" className="btn-primary w-full" onClick={submit} disabled={decksInput === null || rcInput.trim() === ""}>
+                    <Check className="size-4" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className={`flex items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
+                    {result.rcOk ? <Check className="size-5" /> : <X className="size-5" />}
+                    RC {indexLabel(result.rc)}
+                    {!result.rcOk && <span className="text-sm text-white/50">(you: {indexLabel(result.rcAnswer)})</span>}
+                  </div>
+                  <div className={`flex items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
+                    {result.decksOk ? <Check className="size-5" /> : <X className="size-5" />}
+                    {result.decksActual.toFixed(2)} decks
+                    {!result.decksOk && <span className="text-sm text-white/50">(you: {result.decksAnswer}, nearest {roundTo(result.decksActual, precision)})</span>}
+                  </div>
+                  <div className="font-mono text-sm text-white/60">
+                    TC {(result.rc / result.decksActual).toFixed(2)} → {indexLabel(Math.floor(result.rc / result.decksActual))}
+                  </div>
+                  <button type="button" className="btn-primary w-full" onClick={cont} title="Keep dealing (Enter)">
+                    <Play className="size-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {settings}
+        </div>
+      </div>
+    </div>
+  );
+}
