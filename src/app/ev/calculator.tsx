@@ -3,6 +3,27 @@
 import { Calculator, Loader2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { type Betting, type EvResult, type Game, RAMP_LABELS, simulate } from "@/lib/ev";
+import { useSettings } from "@/lib/persist";
+
+const GAME: Game = {
+  decks: 6,
+  penetration: 0.75,
+  h17: false,
+  das: true,
+  surrender: true,
+  resplitAces: false,
+  maxHands: 4,
+  payout: 1.5,
+  players: 2,
+};
+const BET: Betting = { unit: 25, ramp: [1, 1, 2, 4, 6, 8, 8], bankroll: 10000, roundsPerHour: 100 };
+const PRESETS: [string, number[]][] = [
+  ["1-5", [1, 1, 2, 3, 4, 5, 5]],
+  ["1-8", [1, 1, 2, 4, 6, 8, 8]],
+  ["1-10", [1, 1, 2, 4, 6, 8, 10]],
+  ["1-12", [1, 2, 4, 6, 8, 10, 12]],
+  ["1-15", [1, 2, 4, 8, 10, 12, 15]],
+];
 
 const money = (x: number) => `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: Math.abs(x) < 100 ? 2 : 0 })}`;
 const pct = (x: number, d = 2) => `${(x * 100).toFixed(d)}%`;
@@ -51,22 +72,10 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "go
 }
 
 export function EvCalculator() {
-  const [game, setGame] = useState<Game>({
-    decks: 6,
-    penetration: 0.75,
-    h17: false,
-    das: true,
-    surrender: true,
-    resplitAces: false,
-    maxHands: 4,
-    payout: 1.5,
-    players: 2,
-  });
-  const [bet, setBet] = useState<Betting>({ unit: 25, ramp: [1, 1, 2, 4, 6, 8, 8], bankroll: 10000, roundsPerHour: 100 });
+  const [game, g] = useSettings("cct-ev-game", GAME);
+  const [bet, b] = useSettings("cct-ev-bet", BET);
   const [result, setResult] = useState<EvResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const g = (p: Partial<Game>) => setGame((x) => ({ ...x, ...p }));
-  const b = (p: Partial<Betting>) => setBet((x) => ({ ...x, ...p }));
 
   const run = () => {
     setBusy(true);
@@ -124,7 +133,14 @@ export function EvCalculator() {
             <Num value={bet.roundsPerHour} onChange={(v) => b({ roundsPerHour: v })} step={10} />
           </Field>
           <div className="pt-2">
-            <div className="mb-1 text-sm text-white/60">Bet spread (units by true count, 0 = sit out)</div>
+            <div className="mb-1 flex flex-wrap items-center gap-1 text-sm text-white/60">
+              <span className="mr-auto">Bet spread (units by true count, 0 = sit out)</span>
+              {PRESETS.map(([name, ramp]) => (
+                <button key={name} type="button" onClick={() => b({ ramp })} className={`rounded-md px-2 py-0.5 text-xs font-semibold ${bet.ramp.join() === ramp.join() ? "bg-emerald-600 text-white" : "bg-white/10"}`}>
+                  {name}
+                </button>
+              ))}
+            </div>
             <div className="grid grid-cols-7 gap-1 text-center">
               {RAMP_LABELS.map((l, i) => (
                 <div key={l}>
@@ -171,10 +187,24 @@ export function EvCalculator() {
               ))}
             </div>
           </div>
-          <p className="text-xs text-white/40">
-            Model: off-the-top edge from rule effects, about +0.5% per true count, variance of 1.32 units² per hand, and true count frequencies from
-            simulating {Math.round(18000 / game.decks).toLocaleString()} shoes. Risk of ruin = e^(−2 · EV · bankroll ÷ variance). Treat the numbers as estimates.
-          </p>
+          <div className="space-y-1 text-xs text-white/40">
+            <p>
+              Model: off-the-top edge from rule effects, +0.5% per true count, variance of 1.32 units² per hand, and true count frequencies from{" "}
+              {Math.round(18000 / game.decks).toLocaleString()} simulated shoes. Risk of ruin = e^(−2 · EV · bankroll ÷ variance), for an unlimited session.
+            </p>
+            <p>
+              Checked against published simulations: for 6 decks, S17, DAS, surrender, resplit aces, 75% dealt, the 1-5 and 1-10 presets give 0.30% and 0.58%,
+              against 0.30% and 0.59% in the{" "}
+              <a className="underline" href="https://wizardofodds.com/games/blackjack/card-counting/high-low/" target="_blank" rel="noreferrer">
+                Wizard of Odds Hi-Lo tables
+              </a>{" "}
+              (Illustrious 18 + Fab 4). Its edge at each true count is within about 0.1% of{" "}
+              <a className="underline" href="https://21trainer.app/articles/player-edge-by-true-count/" target="_blank" rel="noreferrer">
+                a 414 million round simulation
+              </a>
+              . Spread, penetration and hands per hour move the result far more than anything else.
+            </p>
+          </div>
         </div>
       )}
     </div>

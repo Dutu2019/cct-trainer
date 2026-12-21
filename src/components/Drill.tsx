@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowRight, Check, RotateCcw, ShieldCheck, ShieldX, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { type Card, cardValue, handLabel } from "@/lib/cards";
+import { ArrowRight, RotateCcw, Settings2, ShieldCheck, ShieldX } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type Card, cardValue, handInfo, hiLo, randomCard } from "@/lib/cards";
+import { signed } from "@/lib/deviations";
 import { ACTION_NAMES, type Action, type Allowed } from "@/lib/strategy";
 import { ActionButtons, ActionIcon } from "./ActionButtons";
 import { CardRow, PlayingCard } from "./PlayingCard";
@@ -10,154 +11,225 @@ import { CardRow, PlayingCard } from "./PlayingCard";
 export interface Question {
   player: Card[];
   up: Card;
-  /** Extra info shown above the hand (e.g. the count). */
-  info?: ReactNode;
-  /** Ask the insurance question before the play. */
+  /** Running count and decks left, for count drills. */
+  rc?: number;
+  decks?: number;
   askInsurance?: boolean;
-  /** Floored true count for the hand, when the drill uses one. */
-  tc?: number;
 }
 
-export interface Answer {
-  action: Action;
-  insurance?: boolean;
-  /** Short reason shown on a miss, e.g. "Index play: stand at +0". */
-  why?: string;
+export type CountView = "tc" | "rc";
+
+export interface Rules4Drill {
+  /** The right play, given the hand, the allowed plays and the true count (if counting). */
+  answer: (cards: Card[], up: number, allowed: Allowed, tc: number) => { action: Action; why?: string };
+  allowed: (cards: Card[], ctx: { afterSplit: boolean; splitsLeft: boolean }) => Allowed;
+  insurance?: (tc: number) => boolean;
 }
 
-interface Result {
+interface Decision {
   q: Question;
-  kind: "play" | "insurance";
-  picked: string;
-  correct: string;
+  player: Card[];
+  up: Card;
+  picked: Action | "I" | "NI";
+  correct: Action | "I" | "NI";
   ok: boolean;
   why?: string;
+  count?: string;
 }
 
-const AUTO_NEXT_MS = 550;
+interface HandState {
+  cards: Card[];
+  fromSplit: boolean;
+}
 
-function Feedback({ ok, text }: { ok: boolean; text?: string }) {
-  return (
-    <div className={`flex items-center justify-center gap-2 text-lg font-semibold ${ok ? "text-emerald-300" : "text-rose-300"}`}>
-      {ok ? <Check className="size-6" /> : <X className="size-6" />}
-      {text}
-    </div>
-  );
+interface Play {
+  q: Question;
+  hands: HandState[];
+  active: number;
+  rc: number;
+  step: "insurance" | "play";
+}
+
+const AUTO_NEXT_MS = 450;
+
+function countText(rc: number, decks: number, view: CountView) {
+  return view === "tc" ? `TC ${signed(rc / decks, 1)}` : `RC ${signed(rc)} · ${decks} decks`;
+}
+
+function newPlay(q: Question): Play {
+  return { q, hands: [{ cards: q.player, fromSplit: false }], active: 0, rc: q.rc ?? 0, step: q.askInsurance ? "insurance" : "play" };
+}
+
+function handOver(h: HandState) {
+  if (h.fromSplit && h.cards[0].rank === "A" && h.cards.length >= 2) return true;
+  return handInfo(h.cards).total >= 21;
 }
 
 /**
- * Runs a drill of `count` hands. Corrects each answer right away and shows a
- * score with the missed hands at the end.
+ * Runs a drill of `count` hands. Each hand is played to the end; every
+ * decision is checked and corrected on the spot (the hand then continues
+ * with the right play). Shows a score and the missed decisions at the end.
  */
 export function Drill({
   count,
   makeQuestion,
-  answer,
-  allowed,
+  logic,
+  view,
   onExit,
 }: {
   count: number;
   makeQuestion: () => Question;
-  answer: (q: Question) => Answer;
-  allowed: (q: Question) => Allowed;
+  logic: Rules4Drill;
+  view?: CountView;
   onExit: () => void;
 }) {
-  const [queue, setQueue] = useState<Question[]>(() => [makeQuestion()]);
-  const [step, setStep] = useState<"insurance" | "play">(() => (queue[0].askInsurance ? "insurance" : "play"));
-  const [results, setResults] = useState<Result[]>([]);
-  const [pending, setPending] = useState<Result | null>(null);
-  const [retryList, setRetryList] = useState<Question[] | null>(null);
+  const [play, setPlay] = useState<Play>(() => newPlay(makeQuestion()));
+  const [handsDone, setHandsDone] = useState(0);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [pending, setPending] = useState<{ d: Decision; apply: () => void } | null>(null);
+  const [retry, setRetry] = useState<Question[] | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const total = retryList ? retryList.length : count;
-  const index = queue.length - 1;
-  const q = queue[index];
-  const done = results.filter((r) => r.kind === "play").length >= total && !pending;
+  const total = retry ? retry.length : count;
+  const finished = handsDone >= total;
+  const counting = play.q.decks !== undefined;
+  const decks = play.q.decks ?? 1;
+  const tc = play.rc / decks;
+  const up = cardValue(play.q.up.rank);
+  const hand = play.hands[play.active];
 
-  const advance = useCallback(
-    (res: Result) => {
-      setPending(null);
-      if (res.kind === "insurance") {
-        setStep("play");
-        return;
+  const nextQuestion = useCallback(() => {
+    const done = handsDone + 1;
+    setHandsDone(done);
+    if (done < total) setPlay(newPlay(retry ? retry[done] : makeQuestion()));
+  }, [handsDone, total, retry, makeQuestion]);
+
+  /** Applies a play to the current hand and moves on. */
+  const apply = useCallback(
+    (a: Action) => {
+      const p: Play = { ...play, hands: play.hands.map((h) => ({ ...h, cards: [...h.cards] })) };
+      const h = p.hands[p.active];
+      const draw = () => {
+        const c = randomCard();
+        p.rc += hiLo(c.rank);
+        return c;
+      };
+      let over = false;
+      if (a === "S" || a === "R") over = true;
+      else if (a === "H") {
+        h.cards.push(draw());
+        over = handOver(h);
+      } else if (a === "D") {
+        h.cards.push(draw());
+        over = true;
+      } else if (a === "P") {
+        const second: HandState = { cards: [h.cards.pop()!], fromSplit: true };
+        h.fromSplit = true;
+        h.cards.push(draw());
+        second.cards.push(draw());
+        p.hands.splice(p.active + 1, 0, second);
+        over = handOver(h);
       }
-      const played = queue.length;
-      if (played >= total) return;
-      const next = retryList ? retryList[played] : makeQuestion();
-      setQueue((qq) => [...qq, next]);
-      setStep(next.askInsurance ? "insurance" : "play");
+      if (over) {
+        let next = p.active + 1;
+        while (next < p.hands.length && handOver(p.hands[next])) next++;
+        if (next >= p.hands.length) {
+          setPlay(p);
+          timer.current = setTimeout(nextQuestion, 700);
+          return;
+        }
+        p.active = next;
+      }
+      setPlay(p);
     },
-    [queue.length, total, retryList, makeQuestion],
+    [play, nextQuestion],
   );
 
-  const record = useCallback(
-    (res: Result) => {
-      setResults((r) => [...r, res]);
-      if (res.ok) {
-        setPending(res);
-        setTimeout(() => advance(res), AUTO_NEXT_MS);
-      } else {
-        setPending(res);
-      }
-    },
-    [advance],
-  );
+  const record = (d: Decision, then: () => void) => {
+    setDecisions((ds) => [...ds, d]);
+    setPending({ d, apply: then });
+    if (d.ok) {
+      timer.current = setTimeout(() => {
+        setPending(null);
+        then();
+      }, AUTO_NEXT_MS);
+    }
+  };
+
+  const allowed = logic.allowed(hand.cards, { afterSplit: hand.fromSplit, splitsLeft: play.hands.length < 4 });
+  const handActive = !handOver(hand) && play.step === "play";
 
   const onPlay = useCallback(
     (a: Action) => {
-      if (pending) return;
-      const ans = answer(q);
-      record({ q, kind: "play", picked: a, correct: ans.action, ok: a === ans.action, why: ans.why });
+      if (pending || !handActive) return;
+      const right = logic.answer(hand.cards, up, allowed, tc);
+      record(
+        { q: play.q, player: [...hand.cards], up: play.q.up, picked: a, correct: right.action, ok: a === right.action, why: right.why, count: counting ? countText(play.rc, decks, view ?? "tc") : undefined },
+        () => apply(right.action),
+      );
     },
-    [pending, answer, q, record],
+    [pending, handActive, hand, up, allowed, tc, apply, play, counting, decks, view, logic],
   );
 
   const onInsurance = (take: boolean) => {
     if (pending) return;
-    const ans = answer(q);
-    const right = !!ans.insurance;
-    record({
-      q,
-      kind: "insurance",
-      picked: take ? "Insure" : "No insurance",
-      correct: right ? "Insure" : "No insurance",
-      ok: take === right,
-      why: right ? "Take insurance at true count +3 or higher" : "Insurance only at true count +3 or higher",
-    });
+    const right = !!logic.insurance?.(tc);
+    record(
+      {
+        q: play.q,
+        player: [...hand.cards],
+        up: play.q.up,
+        picked: take ? "I" : "NI",
+        correct: right ? "I" : "NI",
+        ok: take === right,
+        why: right ? "Insure at +3 and above" : "Insure only at +3 and above",
+        count: counting ? countText(play.rc, decks, view ?? "tc") : undefined,
+      },
+      () => setPlay((p) => ({ ...p, step: "play" })),
+    );
   };
 
+  const next = useCallback(() => {
+    if (!pending || pending.d.ok) return;
+    const then = pending.apply;
+    setPending(null);
+    then();
+  }, [pending]);
+
   useEffect(() => {
-    if (!pending || pending.ok) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        advance(pending);
+        next();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pending, advance]);
+  }, [next]);
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
 
   const restart = (list: Question[] | null) => {
-    const first = list ? list[0] : makeQuestion();
-    setRetryList(list);
-    setQueue([first]);
-    setStep(first.askInsurance ? "insurance" : "play");
-    setResults([]);
+    if (timer.current) clearTimeout(timer.current);
+    setRetry(list);
+    setPlay(newPlay(list ? list[0] : makeQuestion()));
+    setHandsDone(0);
+    setDecisions([]);
     setPending(null);
   };
 
-  if (done) {
-    const plays = results.filter((r) => r.kind === "play");
-    const all = results;
-    const right = all.filter((r) => r.ok).length;
-    const missed = all.filter((r) => !r.ok);
-    const pct = Math.round((right / all.length) * 100);
+  if (finished) {
+    const right = decisions.filter((d) => d.ok).length;
+    const missed = decisions.filter((d) => !d.ok);
+    const pct = decisions.length ? Math.round((right / decisions.length) * 100) : 100;
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
+      <div className="mx-auto max-w-5xl space-y-4">
         <div className="panel flex flex-col items-center gap-2 py-8">
           <div className={`text-6xl font-bold ${pct >= 90 ? "text-emerald-400" : pct >= 70 ? "text-amber-300" : "text-rose-400"}`}>{pct}%</div>
           <div className="text-white/60">
-            {right} / {all.length} correct over {plays.length} hands
+            {right} of {decisions.length} decisions over {total} hands
           </div>
           <div className="mt-3 flex gap-2">
             <button type="button" className="btn-primary" onClick={() => restart(null)} title="New drill">
@@ -167,119 +239,89 @@ export function Drill({
               <button
                 type="button"
                 className="btn-ghost"
-                onClick={() => restart(Array.from(new Set(missed.map((m) => m.q))))}
-                title="Replay only the hands you missed"
+                onClick={() => restart([...new Set(missed.map((m) => m.q))])}
+                title="Replay the hands you missed"
               >
-                <X className="size-4" /> Retry missed
+                <RotateCcw className="size-4" /> Missed
               </button>
             )}
             <button type="button" className="btn-ghost" onClick={onExit} title="Settings">
-              Settings
+              <Settings2 className="size-4" />
             </button>
           </div>
         </div>
         {missed.length > 0 && (
-          <div className="panel space-y-2">
-            <h2 className="font-semibold">Missed</h2>
-            <div className="divide-y divide-white/10">
-              {missed.map((m, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <PlayingCard card={m.q.up} size="sm" />
-                    <span className="text-white/40">vs</span>
-                    <CardRow cards={m.q.player} size="sm" />
-                  </div>
-                  <div className="min-w-24 text-sm">
-                    <div className="font-mono">{handLabel(m.q.player)} v {cardValue(m.q.up.rank) === 11 ? "A" : cardValue(m.q.up.rank)}</div>
-                    {m.q.info && <div className="text-xs text-white/50">{m.q.info}</div>}
-                  </div>
-                  <div className="flex items-center gap-3 text-sm">
-                    <span className="flex items-center gap-1 text-rose-300">
-                      <X className="size-4" /> {m.kind === "play" ? <ActionLabel a={m.picked as Action} /> : m.picked}
-                    </span>
-                    <ArrowRight className="size-4 text-white/30" />
-                    <span className="flex items-center gap-1 text-emerald-300">
-                      <Check className="size-4" /> {m.kind === "play" ? <ActionLabel a={m.correct as Action} /> : m.correct}
-                    </span>
-                  </div>
-                  {m.why && <div className="w-full text-xs text-white/50">{m.why}</div>}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {missed.map((m, i) => (
+              <div key={i} className="felt flex flex-col items-center gap-3 rounded-2xl p-4">
+                {m.count && <div className="rounded-lg bg-black/40 px-3 py-1 font-mono text-sm">{m.count}</div>}
+                <PlayingCard card={m.up} size="md" />
+                <CardRow cards={m.player} size="md" />
+                <div className="flex items-center gap-2">
+                  <Badge a={m.picked} tone="bad" />
+                  <ArrowRight className="size-4 text-white/40" />
+                  <Badge a={m.correct} tone="good" />
                 </div>
-              ))}
-            </div>
+                {m.why && <div className="text-center text-xs text-white/60">{m.why}</div>}
+              </div>
+            ))}
           </div>
         )}
       </div>
     );
   }
 
-  const playsDone = results.filter((r) => r.kind === "play").length;
-  const a = allowed(q);
-  const correctPlay = pending && pending.kind === "play" ? (pending.correct as Action) : null;
-  const pickedPlay = pending && pending.kind === "play" ? (pending.picked as Action) : null;
-
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center gap-3 text-sm text-white/60">
         <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${(playsDone / total) * 100}%` }} />
+          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${(handsDone / total) * 100}%` }} />
         </div>
         <span className="font-mono">
-          {Math.min(playsDone + 1, total)}/{total}
+          {handsDone + 1}/{total}
         </span>
-        <span className="flex items-center gap-1 text-emerald-300">
-          <Check className="size-4" />
-          {results.filter((r) => r.ok).length}
-        </span>
-        <span className="flex items-center gap-1 text-rose-300">
-          <X className="size-4" />
-          {results.filter((r) => !r.ok).length}
-        </span>
+        <span className="font-mono text-emerald-300">{decisions.filter((d) => d.ok).length}</span>
+        <span className="font-mono text-rose-300">{decisions.filter((d) => !d.ok).length}</span>
       </div>
 
-      <div className="felt flex min-h-80 flex-col items-center justify-center gap-6 rounded-[2rem] p-6">
-        {q.info && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono">{q.info}</div>}
-        <PlayingCard card={q.up} size="lg" />
-        <CardRow cards={q.player} size="lg" />
+      <div className="felt flex min-h-96 flex-col items-center justify-center gap-6 rounded-[2rem] p-6">
+        {counting && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">{countText(play.rc, decks, view ?? "tc")}</div>}
+        <PlayingCard card={play.q.up} size="lg" />
+        <div className="flex flex-wrap justify-center gap-6">
+          {play.hands.map((h, i) => (
+            <div key={i} className={`rounded-xl p-1 ${play.hands.length > 1 && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
+              <CardRow cards={h.cards} size="lg" />
+            </div>
+          ))}
+        </div>
         <div className="h-8">
-          {pending && <Feedback ok={pending.ok} text={pending.ok ? undefined : pending.kind === "play" ? ACTION_NAMES[pending.correct as Action] : pending.correct} />}
+          {pending && !pending.d.ok && (
+            <div className="flex items-center gap-2 text-lg font-semibold text-rose-200">
+              <Badge a={pending.d.correct} tone="good" />
+            </div>
+          )}
         </div>
       </div>
 
-      {step === "insurance" ? (
+      {play.step === "insurance" ? (
         <div className="flex justify-center gap-3">
-          <button
-            type="button"
-            title="Take insurance"
-            onClick={() => onInsurance(true)}
-            className={`flex size-20 flex-col items-center justify-center gap-1 rounded-2xl border-2 ${pending?.correct === "Insure" ? "border-emerald-300 bg-emerald-600" : "border-white/15 bg-white/10 hover:bg-white/20"}`}
-          >
-            <ShieldCheck className="size-8" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Insure</span>
-          </button>
-          <button
-            type="button"
-            title="No insurance"
-            onClick={() => onInsurance(false)}
-            className={`flex size-20 flex-col items-center justify-center gap-1 rounded-2xl border-2 ${pending?.correct === "No insurance" ? "border-emerald-300 bg-emerald-600" : "border-white/15 bg-white/10 hover:bg-white/20"}`}
-          >
-            <ShieldX className="size-8" />
-            <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">No</span>
-          </button>
+          <InsButton take onClick={() => onInsurance(true)} highlight={pending?.d.correct === "I"} />
+          <InsButton take={false} onClick={() => onInsurance(false)} highlight={pending?.d.correct === "NI"} />
         </div>
       ) : (
         <ActionButtons
           onPick={onPlay}
-          enabled={{ H: true, S: true, D: a.double, P: a.split, R: a.surrender }}
-          correct={correctPlay}
-          picked={pickedPlay}
-          disabled={!!pending}
+          enabled={{ H: true, S: true, D: allowed.double, P: allowed.split, R: allowed.surrender }}
+          correct={pending && !pending.d.ok ? (pending.d.correct as Action) : pending?.d.ok ? (pending.d.picked as Action) : null}
+          picked={pending ? (pending.d.picked as Action) : null}
+          disabled={!!pending || !handActive}
         />
       )}
 
-      {pending && !pending.ok && (
+      {pending && !pending.d.ok && (
         <div className="flex flex-col items-center gap-2">
-          {pending.why && <div className="text-sm text-white/60">{pending.why}</div>}
-          <button type="button" className="btn-primary" onClick={() => advance(pending)} title="Next (Enter)">
+          {pending.d.why && <div className="text-sm text-white/60">{pending.d.why}</div>}
+          <button type="button" className="btn-primary" onClick={next} title="Next (Enter)">
             <ArrowRight className="size-5" />
           </button>
         </div>
@@ -288,9 +330,33 @@ export function Drill({
   );
 }
 
-function ActionLabel({ a }: { a: Action }) {
+function InsButton({ take, onClick, highlight }: { take: boolean; onClick: () => void; highlight?: boolean }) {
+  const Icon = take ? ShieldCheck : ShieldX;
   return (
-    <span className="inline-flex items-center gap-1">
+    <button
+      type="button"
+      title={take ? "Take insurance" : "No insurance"}
+      onClick={onClick}
+      className={`flex size-20 flex-col items-center justify-center gap-1 rounded-2xl border-2 ${highlight ? "border-emerald-300 bg-emerald-600" : "border-white/15 bg-white/10 hover:bg-white/20"}`}
+    >
+      <Icon className="size-8" />
+      <span className="text-[10px] font-semibold tracking-wider uppercase opacity-70">{take ? "Insure" : "No"}</span>
+    </button>
+  );
+}
+
+function Badge({ a, tone }: { a: Action | "I" | "NI"; tone: "good" | "bad" }) {
+  const cls = tone === "good" ? "bg-emerald-600" : "bg-rose-600/80";
+  if (a === "I" || a === "NI") {
+    const Icon = a === "I" ? ShieldCheck : ShieldX;
+    return (
+      <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}>
+        <Icon className="size-4" /> {a === "I" ? "Insure" : "No insurance"}
+      </span>
+    );
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}>
       <ActionIcon action={a} /> {ACTION_NAMES[a]}
     </span>
   );

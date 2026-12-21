@@ -1,126 +1,137 @@
-import { Card, handInfo, upLabel } from "./cards";
-import { Rules } from "./rules";
-import { Action, Allowed, allowedFor, basicAction, pairCode } from "./strategy";
+import { type Card, handInfo, upLabel } from "./cards";
+import type { Rules } from "./rules";
+import { type Action, type Allowed, allowedFor, basicAction, hardCode, pairCode } from "./strategy";
 
-export type Level = "easy" | "medium" | "hard";
-export const LEVELS: Level[] = ["easy", "medium", "hard"];
+export type Level = "easy" | "medium" | "hard" | "expert";
+export const LEVELS: Level[] = ["easy", "medium", "hard", "expert"];
+export const LEVEL_LABEL: Record<Level, string> = { easy: "Easy", medium: "Medium", hard: "Hard", expert: "Expert" };
 
-export type DevKind = "hard" | "soft" | "pair" | "insurance";
+export type DevKind = "hard" | "soft" | "pair" | "surrender" | "insurance";
+export type Dir = "+" | "-";
 
 /**
- * One index play (Hi-Lo, true count). Chart convention: do `action` when the
- * true count is at or above `index`; below it, play basic strategy (or hit,
- * when basic strategy already says `action`).
+ * One index play, written like the Blackjack Apprenticeship charts:
+ *  - "4+"  : at true count +4 and above
+ *  - "-1-" : at true count -1 and below
+ *  - "0+"  : at any positive count;  "0-" : at any negative count
+ * When the condition holds, make `action`; otherwise play basic strategy.
+ * Surrender rows: "+" means surrender when it holds, "-" means don't surrender when it holds.
  */
 export interface Deviation {
   id: string;
   kind: DevKind;
-  /** Hard/soft total, or the pair card value (11 = aces). Unused for insurance. */
+  /** Hard/soft total, or the pair card value (11 = aces). 0 for insurance. */
   total: number;
   /** Dealer up card, 2-11 (11 = ace). */
   up: number;
   action: Action | "I";
   index: number;
-  /** Index to use when the dealer hits soft 17, when it differs. */
-  h17Index?: number;
-  /** Only applies when the dealer stands on soft 17. */
-  s17Only?: boolean;
+  dir: Dir;
   level: Level;
-  /** Where it comes from, for display. */
-  group: "Illustrious 18" | "Fab 4" | "Extended";
+  source: "BJA" | "Illustrious 18 / Fab 4";
 }
 
-const d = (
-  kind: DevKind,
-  total: number,
-  up: number,
-  action: Action | "I",
-  index: number,
-  level: Level,
-  group: Deviation["group"],
-  extra: Partial<Deviation> = {},
-): Deviation => ({
-  id: `${kind}-${total}-${up}-${action}`,
-  kind,
-  total,
-  up,
-  action,
-  index,
-  level,
-  group,
-  ...extra,
-});
+type Spec = [DevKind, number, number, Action | "I", number, Dir, Level];
 
-/**
- * Hi-Lo multi-deck indices (6 decks, S17 unless noted). Edit this list to
- * change what is in each chart.
- */
-export const DEVIATIONS: Deviation[] = [
-  // Easy: the top of the Illustrious 18, the most valuable plays.
-  d("insurance", 0, 11, "I", 3, "easy", "Illustrious 18"),
-  d("hard", 16, 10, "S", 0, "easy", "Illustrious 18"),
-  d("hard", 15, 10, "S", 4, "easy", "Illustrious 18"),
-  d("pair", 10, 5, "P", 5, "easy", "Illustrious 18"),
-  d("pair", 10, 6, "P", 4, "easy", "Illustrious 18"),
-  d("hard", 10, 10, "D", 4, "easy", "Illustrious 18"),
-  d("hard", 12, 3, "S", 2, "easy", "Illustrious 18"),
-  d("hard", 12, 2, "S", 3, "easy", "Illustrious 18"),
-  d("hard", 11, 11, "D", 1, "easy", "Illustrious 18", { h17Index: -1 }),
-  // Medium: the rest of the Illustrious 18 plus the Fab 4 surrenders.
-  d("hard", 9, 2, "D", 1, "medium", "Illustrious 18"),
-  d("hard", 10, 11, "D", 4, "medium", "Illustrious 18", { h17Index: 3 }),
-  d("hard", 9, 7, "D", 3, "medium", "Illustrious 18"),
-  d("hard", 16, 9, "S", 5, "medium", "Illustrious 18"),
-  d("hard", 13, 2, "S", -1, "medium", "Illustrious 18"),
-  d("hard", 12, 4, "S", 0, "medium", "Illustrious 18"),
-  d("hard", 12, 5, "S", -2, "medium", "Illustrious 18"),
-  d("hard", 12, 6, "S", -1, "medium", "Illustrious 18"),
-  d("hard", 13, 3, "S", -2, "medium", "Illustrious 18"),
-  d("hard", 14, 10, "R", 3, "medium", "Fab 4"),
-  d("hard", 15, 10, "R", 0, "medium", "Fab 4"),
-  d("hard", 15, 9, "R", 2, "medium", "Fab 4"),
-  d("hard", 15, 11, "R", 1, "medium", "Fab 4", { h17Index: -1 }),
-  // Hard: extra doubles and splits.
-  d("hard", 8, 6, "D", 2, "hard", "Extended"),
-  d("hard", 8, 5, "D", 4, "hard", "Extended"),
-  d("hard", 10, 9, "D", -1, "hard", "Extended"),
-  d("soft", 19, 4, "D", 3, "hard", "Extended"),
-  d("soft", 19, 5, "D", 1, "hard", "Extended"),
-  d("soft", 19, 6, "D", 1, "hard", "Extended", { s17Only: true }),
-  d("soft", 17, 2, "D", 1, "hard", "Extended"),
-  d("pair", 10, 4, "P", 6, "hard", "Extended"),
+const COMMON: Spec[] = [
+  ["insurance", 0, 11, "I", 3, "+", "easy"],
+  ["hard", 16, 10, "S", 0, "+", "easy"],
+  ["hard", 15, 10, "S", 4, "+", "easy"],
+  ["pair", 10, 5, "P", 5, "+", "easy"],
+  ["pair", 10, 6, "P", 4, "+", "easy"],
+  ["hard", 10, 10, "D", 4, "+", "easy"],
+  ["hard", 12, 3, "S", 2, "+", "easy"],
+  ["hard", 12, 2, "S", 3, "+", "easy"],
+  ["hard", 9, 2, "D", 1, "+", "medium"],
+  ["hard", 9, 7, "D", 3, "+", "medium"],
+  ["hard", 16, 9, "S", 4, "+", "medium"],
+  ["hard", 13, 2, "H", -1, "-", "medium"],
+  ["hard", 12, 4, "H", 0, "-", "medium"],
+  ["hard", 8, 6, "D", 2, "+", "medium"],
+  ["surrender", 16, 8, "R", 4, "+", "medium"],
+  ["surrender", 16, 9, "R", -1, "-", "medium"],
+  ["surrender", 15, 9, "R", 2, "+", "medium"],
+  ["surrender", 15, 10, "R", 0, "-", "medium"],
+  ["pair", 10, 4, "P", 6, "+", "hard"],
+  ["soft", 19, 4, "D", 3, "+", "hard"],
+  ["soft", 19, 5, "D", 1, "+", "hard"],
+  ["soft", 17, 2, "D", 1, "+", "hard"],
 ];
 
-const LEVEL_RANK: Record<Level, number> = { easy: 0, medium: 1, hard: 2 };
+const S17_ONLY: Spec[] = [
+  ["hard", 11, 11, "D", 1, "+", "easy"],
+  ["hard", 10, 11, "D", 4, "+", "medium"],
+  ["surrender", 15, 11, "R", 2, "+", "medium"],
+  ["soft", 19, 6, "D", 1, "+", "hard"],
+];
 
-/** All deviations in the chart for a level (charts are cumulative) and rule set. */
+const H17_ONLY: Spec[] = [
+  ["hard", 10, 11, "D", 3, "+", "medium"],
+  ["hard", 16, 11, "S", 3, "+", "medium"],
+  ["hard", 15, 11, "S", 5, "+", "medium"],
+  ["surrender", 15, 11, "R", -1, "+", "medium"],
+  ["soft", 19, 6, "S", 0, "-", "hard"],
+];
+
+/** Classic Illustrious 18 / Fab 4 plays that the BJA chart leaves out. */
+const EXPERT: Spec[] = [
+  ["hard", 12, 5, "H", -2, "-", "expert"],
+  ["hard", 12, 6, "H", -1, "-", "expert"],
+  ["hard", 13, 3, "H", -2, "-", "expert"],
+  ["surrender", 14, 10, "R", 3, "+", "expert"],
+];
+
+function build(specs: Spec[], source: Deviation["source"]): Deviation[] {
+  return specs.map(([kind, total, up, action, index, dir, level]) => ({
+    id: `${kind}-${total}-${up}`,
+    kind,
+    total,
+    up,
+    action,
+    index,
+    dir,
+    level,
+    source,
+  }));
+}
+
+const S17 = [...build([...COMMON, ...S17_ONLY], "BJA"), ...build(EXPERT, "Illustrious 18 / Fab 4")];
+const H17 = [...build([...COMMON, ...H17_ONLY], "BJA"), ...build(EXPERT, "Illustrious 18 / Fab 4")];
+
+const LEVEL_RANK: Record<Level, number> = { easy: 0, medium: 1, hard: 2, expert: 3 };
+
+/** Every deviation in the chart for a level (charts are cumulative) under these rules. */
 export function deviationsFor(level: Level, r: Rules): Deviation[] {
-  return DEVIATIONS.filter(
-    (x) =>
-      LEVEL_RANK[x.level] <= LEVEL_RANK[level] &&
-      !(x.s17Only && r.h17) &&
-      !(x.action === "R" && !r.surrender),
-  ).map((x) => (r.h17 && x.h17Index !== undefined ? { ...x, index: x.h17Index } : x));
+  return (r.h17 ? H17 : S17).filter((x) => LEVEL_RANK[x.level] <= LEVEL_RANK[level] && !(x.kind === "surrender" && !r.surrender));
 }
 
-/** Only the deviations introduced at this level. */
-export function newAtLevel(level: Level, r: Rules): Deviation[] {
-  return deviationsFor(level, r).filter((x) => x.level === level);
+export function indexLabel(index: number, dir: Dir): string {
+  return `${index}${dir}`;
 }
 
-export function indexLabel(n: number): string {
-  return n > 0 ? `+${n}` : String(n);
+/** Signed count, e.g. "+2", "-1", "0". */
+export function signed(n: number, digits = 0): string {
+  const s = n.toFixed(digits);
+  return n > 0 ? `+${s}` : s;
 }
 
 export function deviationHandLabel(x: Pick<Deviation, "kind" | "total">): string {
   if (x.kind === "insurance") return "Insurance";
-  if (x.kind === "pair") return x.total === 11 ? "A,A" : `${x.total},${x.total}`;
+  if (x.kind === "pair") return x.total === 11 ? "A,A" : x.total === 10 ? "T,T" : `${x.total},${x.total}`;
   if (x.kind === "soft") return `A,${x.total - 11}`;
   return String(x.total);
 }
 
 export function deviationTitle(x: Deviation): string {
-  return `${deviationHandLabel(x)} vs ${upLabel(x.up)}`;
+  const what = x.kind === "surrender" ? `surrender ${x.total}` : deviationHandLabel(x);
+  return `${what} vs ${upLabel(x.up)} (${indexLabel(x.index, x.dir)})`;
+}
+
+/** Whether a true count (unrounded) meets an index. Counts are floored, as BJA teaches. */
+export function meets(tc: number, index: number, dir: Dir): boolean {
+  if (index === 0) return dir === "+" ? tc > 1e-9 : tc < -1e-9;
+  const f = Math.floor(tc + 1e-9);
+  return dir === "+" ? f >= index : f <= index;
 }
 
 /** Which chart row a hand belongs to for index purposes. */
@@ -133,63 +144,56 @@ function handKind(cards: Card[], up: number, r: Rules, allowed: Allowed): { kind
   return { kind: h.soft ? "soft" : "hard", total: h.total };
 }
 
-/** Floors a true count the way index charts expect (toward minus infinity). */
-export function flooredTC(tc: number): number {
-  return Math.floor(tc + 1e-9);
-}
-
 export interface IndexDecision {
   action: Action;
-  /** The deviation that decided the play, if any. */
+  /** The deviation that changed the play, if any. */
   deviation: Deviation | null;
 }
 
-/**
- * The correct play using basic strategy plus the deviations of `level`,
- * at the (already floored) true count `tc`.
- */
-export function indexAction(
-  cards: Card[],
-  up: number,
-  r: Rules,
-  tc: number,
-  level: Level,
-  allowed?: Allowed,
-): IndexDecision {
+/** The correct play using basic strategy plus the deviations of `level`, at true count `tc` (unrounded). */
+export function indexAction(cards: Card[], up: number, r: Rules, tc: number, level: Level, allowed?: Allowed): IndexDecision {
   const a = allowed ?? allowedFor(cards, r);
   const list = deviationsFor(level, r);
   const hk = handKind(cards, up, r, a);
-  const match = (x: Deviation) => x.kind === hk.kind && x.total === hk.total && x.up === up;
 
-  let playAllowed = a;
+  // Surrender first.
   if (a.surrender) {
-    const sur = list.find((x) => match(x) && x.action === "R");
-    if (sur) {
-      if (tc >= sur.index) return { action: "R", deviation: sur };
-      playAllowed = { ...a, surrender: false };
+    const h = handInfo(cards);
+    const basicSur = (() => {
+      if (hk.kind === "pair") return pairCode(hk.total, up, r) === "Rp";
+      if (hk.kind === "soft") return false;
+      const c = hardCode(h.total, up, r);
+      return c === "Rh" || c === "Rs";
+    })();
+    const dev = hk.kind === "hard" ? list.find((x) => x.kind === "surrender" && x.total === hk.total && x.up === up) : undefined;
+    let surrender = basicSur;
+    let devHit: Deviation | null = null;
+    if (dev) {
+      const holds = meets(tc, dev.index, dev.dir);
+      surrender = dev.dir === "+" ? holds : !holds;
+      if (surrender !== basicSur) devHit = dev;
     }
+    if (surrender) return { action: "R", deviation: devHit };
+    const rest = indexAction(cards, up, r, tc, level, { ...a, surrender: false });
+    return { action: rest.action, deviation: rest.deviation ?? devHit };
   }
 
-  const basic = basicAction(cards, up, r, playAllowed);
-  if (basic === "R") return { action: "R", deviation: null };
-
-  const dev = list.find((x) => match(x) && x.action !== "R" && x.action !== "I");
-  if (!dev) return { action: basic, deviation: null };
-
-  if (tc >= dev.index) {
-    const act = dev.action as Action;
-    if (act === "D" && !playAllowed.double) return { action: basic, deviation: null };
-    if (act === "P" && !playAllowed.split) return { action: basic, deviation: null };
-    return { action: act, deviation: act === basic ? null : dev };
-  }
-  if (basic === dev.action) return { action: "H", deviation: dev };
-  return { action: basic, deviation: null };
+  const basic = basicAction(cards, up, r, a);
+  const dev = list.find((x) => x.kind === hk.kind && x.total === hk.total && x.up === up);
+  if (!dev || !meets(tc, dev.index, dev.dir)) return { action: basic, deviation: null };
+  const act = dev.action as Action;
+  if (act === "D" && !a.double) return { action: dev.kind === "soft" ? "S" : basic, deviation: null };
+  if (act === "P" && !a.split) return { action: basic, deviation: null };
+  return { action: act, deviation: act === basic ? null : dev };
 }
 
 export function takeInsurance(tc: number, level: Level, r: Rules): boolean {
   const ins = deviationsFor(level, r).find((x) => x.kind === "insurance");
-  return !!ins && tc >= ins.index;
+  return !!ins && meets(tc, ins.index, ins.dir);
 }
 
-/** True counts shown as answer options in the fill-the-chart quiz. */
-export const TC_OPTIONS = [-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7];
+/** Index choices in the fill-the-chart quiz. */
+export const INDEX_OPTIONS: { index: number; dir: Dir }[] = [
+  ...[-3, -2, -1, 0].map((index) => ({ index, dir: "-" as Dir })),
+  ...[-1, 0, 1, 2, 3, 4, 5, 6].map((index) => ({ index, dir: "+" as Dir })),
+];

@@ -15,13 +15,12 @@ export default function Home() {
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">Card counting trainer</h1>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {SECTIONS.map((s, i) => (
+        {SECTIONS.map((s) => (
           <Link key={s.href} href={s.href} className="panel group flex gap-4 transition hover:border-emerald-400/60">
             <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-emerald-700/60 group-hover:bg-emerald-600">
               <s.icon className="size-7" />
             </div>
             <div>
-              <div className="text-xs text-white/40">{i + 1}</div>
               <div className="font-semibold">{s.label}</div>
               <div className="text-sm text-white/60">{BLURBS[s.href]}</div>
             </div>

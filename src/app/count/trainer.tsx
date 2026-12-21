@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CardRow } from "@/components/PlayingCard";
 import { Shoe } from "@/components/Shoe";
 import { type Card, buildShoe, hiLo, randomInt } from "@/lib/cards";
-import { indexLabel } from "@/lib/deviations";
+import { signed } from "@/lib/deviations";
 import { DEALER, type TableEvent, autoRound } from "@/lib/table";
+import { useSettings } from "@/lib/persist";
 import { useRules } from "@/lib/useRules";
 
 interface TableState {
@@ -30,6 +31,8 @@ interface QuizResult {
 }
 
 const PENETRATION = 0.75;
+// speed: ms per card; askEvery: rounds between questions (0 = random 1-5)
+const DEFAULTS = { speed: 700, askEvery: 3, precision: 0.5 as 0.5 | 1, seatsN: 3, marks: false };
 
 function roundTo(x: number, step: number) {
   return Math.round(x / step) * step;
@@ -37,11 +40,13 @@ function roundTo(x: number, step: number) {
 
 export function CountTrainer() {
   const [rules] = useRules();
-  const [speed, setSpeed] = useState(700); // ms per card
-  const [askEvery, setAskEvery] = useState(3); // rounds; 0 = random 1-5
-  const [precision, setPrecision] = useState<0.5 | 1>(0.5);
-  const [seatsN, setSeatsN] = useState(3);
-  const [marks, setMarks] = useState(false);
+  const [cfg, setCfg] = useSettings("cct-count", DEFAULTS);
+  const { speed, askEvery, precision, seatsN, marks } = cfg;
+  const setSpeed = (v: number) => setCfg({ speed: v });
+  const setAskEvery = (v: number) => setCfg({ askEvery: v });
+  const setPrecision = (v: 0.5 | 1) => setCfg({ precision: v });
+  const setSeatsN = (v: number) => setCfg({ seatsN: v });
+  const setMarks = (f: (m: boolean) => boolean) => setCfg({ marks: f(marks) });
   const [showCount, setShowCount] = useState(false);
 
   const [running, setRunning] = useState(false);
@@ -250,7 +255,7 @@ export function CountTrainer() {
         </button>
         {showCount && (
           <span className="rounded-lg bg-black/40 px-3 py-1.5 font-mono text-sm">
-            RC {indexLabel(rc)} · {(remaining / 52).toFixed(1)}D · TC {tc.toFixed(1)}
+            RC {signed(rc)} · {(remaining / 52).toFixed(1)}D · TC {tc.toFixed(1)}
           </span>
         )}
         <div className="ml-auto flex items-center gap-3 font-mono text-sm">
@@ -310,8 +315,8 @@ export function CountTrainer() {
                 <>
                   <div className={`flex items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
                     {result.rcOk ? <Check className="size-5" /> : <X className="size-5" />}
-                    RC {indexLabel(result.rc)}
-                    {!result.rcOk && <span className="text-sm text-white/50">(you: {indexLabel(result.rcAnswer)})</span>}
+                    RC {signed(result.rc)}
+                    {!result.rcOk && <span className="text-sm text-white/50">(you: {signed(result.rcAnswer)})</span>}
                   </div>
                   <div className={`flex items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
                     {result.decksOk ? <Check className="size-5" /> : <X className="size-5" />}
@@ -319,7 +324,7 @@ export function CountTrainer() {
                     {!result.decksOk && <span className="text-sm text-white/50">(you: {result.decksAnswer}, nearest {roundTo(result.decksActual, precision)})</span>}
                   </div>
                   <div className="font-mono text-sm text-white/60">
-                    TC {(result.rc / result.decksActual).toFixed(2)} → {indexLabel(Math.floor(result.rc / result.decksActual))}
+                    TC {(result.rc / result.decksActual).toFixed(2)} → {signed(Math.floor(result.rc / result.decksActual))}
                   </div>
                   <button type="button" className="btn-primary w-full" onClick={cont} title="Keep dealing (Enter)">
                     <Play className="size-4" />

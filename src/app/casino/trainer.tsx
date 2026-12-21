@@ -1,13 +1,17 @@
 "use client";
 
-import { Check, Coins, Eye, EyeOff, Play, Ruler, ShieldCheck, ShieldX, Square, X } from "lucide-react";
+import { ArrowRight, BadgeCheck, Coins, Eye, EyeOff, History, Play, RotateCcw, Ruler, ShieldCheck, ShieldX, Square, Trash2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButtons, ActionIcon } from "@/components/ActionButtons";
-import { CardRow } from "@/components/PlayingCard";
+import { CardRow, PlayingCard } from "@/components/PlayingCard";
 import { Shoe } from "@/components/Shoe";
-import { type Card, buildShoe, cardValue, handInfo, handLabel, hiLo, upLabel } from "@/lib/cards";
-import { LEVELS, type Level, deviationTitle, indexAction, indexLabel, takeInsurance } from "@/lib/deviations";
-import { ACTION_NAMES, type Action, allowedFor, basicAction } from "@/lib/strategy";
+import { type Card, buildShoe, cardValue, handInfo, hiLo } from "@/lib/cards";
+import { LEVELS, LEVEL_LABEL, type Level, deviationTitle, indexAction, signed, takeInsurance } from "@/lib/deviations";
+import { RAMP_LABELS } from "@/lib/ev";
+import { usePersisted, useSettings } from "@/lib/persist";
+import { rulesLabel } from "@/lib/rules";
+import { type Mistake, NO_SESSIONS, SESSIONS_KEY, type SessionRecord } from "@/lib/sessions";
+import { ACTION_NAMES, type Action, type Allowed, allowedFor, basicAction } from "@/lib/strategy";
 import { dealerShouldHit } from "@/lib/table";
 import { useRules } from "@/lib/useRules";
 
@@ -17,8 +21,7 @@ interface Hand {
   doubled?: boolean;
   surrendered?: boolean;
   fromSplit?: boolean;
-  done?: boolean;
-  outcome?: number; // units won/lost
+  outcome?: number;
 }
 interface Seat {
   user: boolean;
@@ -30,63 +33,60 @@ interface View {
   holeHidden: boolean;
   seats: Seat[];
 }
-interface Mistake {
-  what: string;
-  picked: string;
-  correct: string;
-  tc: number;
-}
 interface Stats {
   plays: number;
   playsOk: number;
   bets: number;
   betsOk: number;
   units: number;
-  rounds: number;
+  hands: number;
 }
-
 type Prompt =
   | { kind: "bet"; resolve: (units: number) => void }
   | { kind: "insurance"; resolve: (take: boolean) => void }
-  | { kind: "play"; resolve: (a: Action) => void; allowed: ReturnType<typeof allowedFor> };
+  | { kind: "play"; resolve: (a: Action) => void; allowed: Allowed };
 
 const PENETRATION = 0.75;
+const SESSION_LENGTHS = [20, 50, 100, 200, 0];
+const DEFAULTS = {
+  level: "medium" as Level,
+  bots: 2,
+  betting: true,
+  ramp: [1, 1, 2, 4, 6, 8, 8],
+  speed: 450,
+  length: 50,
+  silent: false,
+  official: false,
+  marks: false,
+};
+const NO_STATS: Stats = { plays: 0, playsOk: 0, bets: 0, betsOk: 0, units: 0, hands: 0 };
 
 class Stopped extends Error {}
 
-/** Bet ramp in units for a floored true count. */
-function rampBet(tc: number, maxUnits: number) {
-  if (tc <= 1) return 1;
-  return Math.min(maxUnits, 2 * (tc - 1));
-}
-
-const BET_OPTIONS = [1, 2, 4, 6, 8, 10, 12];
+const rampBet = (ramp: number[], tc: number) => ramp[Math.max(0, Math.min(6, Math.floor(tc + 1e-9)))];
+const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-");
 
 export function CasinoTrainer() {
   const [rules] = useRules();
-  const [level, setLevel] = useState<Level>("medium");
-  const [bots, setBots] = useState(2);
-  const [betting, setBetting] = useState(true);
-  const [maxUnits, setMaxUnits] = useState(8);
-  const [speed, setSpeed] = useState(450);
+  const [s, set] = useSettings("cct-table", DEFAULTS);
+  const [sessions, setSessions] = usePersisted<SessionRecord[]>(SESSIONS_KEY, NO_SESSIONS);
 
-  const [running, setRunning] = useState(false);
+  const [phase, setPhase] = useState<"setup" | "play" | "results">("setup");
   const [view, setView] = useState<View>({ dealer: [], holeHidden: true, seats: [] });
   const [remaining, setRemaining] = useState(rules.decks * 52);
   const [rc, setRc] = useState(0);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [stats, setStats] = useState<Stats>({ plays: 0, playsOk: 0, bets: 0, betsOk: 0, units: 0, rounds: 0 });
+  const [stats, setStats] = useState<Stats>(NO_STATS);
   const [mistakes, setMistakes] = useState<Mistake[]>([]);
-  const [marks, setMarks] = useState(false);
   const [showCount, setShowCount] = useState(false);
 
   const stopRef = useRef(false);
-  const speedRef = useRef(speed);
+  const speedRef = useRef(s.speed);
   useEffect(() => {
-    speedRef.current = speed;
-  }, [speed]);
+    speedRef.current = s.speed;
+  }, [s.speed]);
 
   const sleep = useCallback(
     (ms: number) =>
@@ -97,6 +97,7 @@ export function CasinoTrainer() {
   );
 
   const run = useCallback(async () => {
+    const { level, bots, betting, ramp, length, silent } = s;
     const decks = rules.decks;
     let shoe = buildShoe(decks);
     let pos = 0;
@@ -106,10 +107,14 @@ export function CasinoTrainer() {
     let seats: Seat[] = [];
     let dealer: Card[] = [];
     let holeHidden = true;
+    let handsPlayed = 0;
+    const st: Stats = { ...NO_STATS };
+    const errs: Mistake[] = [];
 
-    const render = () => setView({ dealer: [...dealer], holeHidden, seats: seats.map((s) => ({ ...s, hands: s.hands.map((h) => ({ ...h, cards: [...h.cards] })) })) });
+    const render = () =>
+      setView({ dealer: [...dealer], holeHidden, seats: seats.map((x) => ({ ...x, hands: x.hands.map((h) => ({ ...h, cards: [...h.cards] })) })) });
     const left = () => shoe.length - pos;
-    const tcNow = () => Math.floor(count / (left() / 52) + 1e-9);
+    const tcNow = () => count / (left() / 52);
     const see = (c: Card) => {
       count += hiLo(c.rank);
       setRc(count);
@@ -120,8 +125,11 @@ export function CasinoTrainer() {
       if (visible) see(c);
       return c;
     };
-    const ask = <T,>(p: Omit<Extract<Prompt, { kind: string }>, "resolve"> & { kind: Prompt["kind"] }) =>
-      new Promise<T>((resolve, reject) => {
+    function ask(p: { kind: "bet" }): Promise<number>;
+    function ask(p: { kind: "insurance" }): Promise<boolean>;
+    function ask(p: { kind: "play"; allowed: Allowed }): Promise<Action>;
+    function ask(p: { kind: Prompt["kind"]; allowed?: Allowed }): Promise<unknown> {
+      return new Promise((resolve, reject) => {
         const check = setInterval(() => {
           if (stopRef.current) {
             clearInterval(check);
@@ -130,27 +138,34 @@ export function CasinoTrainer() {
         }, 200);
         setPrompt({
           ...p,
-          resolve: (v: T) => {
+          resolve: (v: unknown) => {
             clearInterval(check);
             setPrompt(null);
             resolve(v);
           },
-        } as unknown as Prompt);
+        } as Prompt);
       });
-    const note = (ok: boolean, text: string) => setFlash({ ok, text });
-    const miss = (m: Mistake) => setMistakes((ms) => [m, ...ms].slice(0, 100));
+    }
+    const note = (ok: boolean, text: string) => !silent && setFlash({ ok, text });
+    const sync = () => setStats({ ...st });
+    const miss = (m: Mistake) => {
+      errs.unshift(m);
+      setMistakes([...errs]);
+    };
 
     setRc(0);
     setRemaining(shoe.length);
+    setStats(NO_STATS);
+    setMistakes([]);
 
-    for (;;) {
+    while (length === 0 || handsPlayed < length) {
       if (pos > shoe.length * PENETRATION || left() < seatsN * 10 + 10) {
         shoe = buildShoe(decks);
         pos = 0;
         count = 0;
         setRc(0);
         setRemaining(shoe.length);
-        setBanner("Shuffle: new shoe, count back to 0");
+        setBanner("New shoe");
       } else setBanner(null);
 
       seats = Array.from({ length: seatsN }, (_, i) => ({ user: i === userSeat, hands: [{ cards: [], bet: 1 }], active: 0 }));
@@ -159,23 +174,29 @@ export function CasinoTrainer() {
       setFlash(null);
       render();
 
-      // Bet
+      // Bet, by the true count before the deal.
       const tcStart = tcNow();
       let bet = 1;
       if (betting) {
-        bet = await ask<number>({ kind: "bet" });
-        const right = rampBet(tcStart, maxUnits);
+        bet = await ask({ kind: "bet" });
+        const right = rampBet(ramp, tcStart);
         const ok = bet === right;
-        setStats((s) => ({ ...s, bets: s.bets + 1, betsOk: s.betsOk + (ok ? 1 : 0) }));
-        note(ok, ok ? `Bet ${bet}` : `Bet ${right} at TC ${indexLabel(tcStart)}`);
-        if (!ok) miss({ what: "Bet", picked: `${bet}u`, correct: `${right}u`, tc: tcStart });
-        seats[userSeat].hands[0].bet = bet;
+        st.bets++;
+        if (ok) st.betsOk++;
+        sync();
+        note(ok, ok ? `Bet ${bet}` : `Bet ${right} at TC ${signed(tcStart, 1)}`);
+        if (!ok) miss({ what: "bet", picked: `${bet}`, correct: `${right}`, tc: tcStart });
       }
+      const user = seats[userSeat];
+      const sitting = bet > 0;
+      if (!sitting) user.hands = [];
+      else user.hands[0].bet = bet;
 
       // Deal
       for (let r = 0; r < 2; r++) {
-        for (const s of seats) {
-          s.hands[0].cards.push(draw());
+        for (const x of seats) {
+          if (!x.hands.length) continue;
+          x.hands[0].cards.push(draw());
           render();
           await sleep(speedRef.current);
         }
@@ -185,26 +206,25 @@ export function CasinoTrainer() {
       }
       const up = cardValue(dealer[0].rank);
       const dealerBJ = handInfo(dealer).blackjack;
-      const user = seats[userSeat];
       let insured = false;
 
-      if (up === 11) {
+      if (up === 11 && sitting) {
         const tc = tcNow();
-        insured = await ask<boolean>({ kind: "insurance" });
+        insured = await ask({ kind: "insurance" });
         const right = takeInsurance(tc, level, rules);
         const ok = insured === right;
-        setStats((s) => ({ ...s, plays: s.plays + 1, playsOk: s.playsOk + (ok ? 1 : 0) }));
-        note(ok, ok ? "Insurance" : right ? `Insure at TC ${indexLabel(tc)}` : `No insurance at TC ${indexLabel(tc)}`);
-        if (!ok) miss({ what: "Insurance", picked: insured ? "Insure" : "No", correct: right ? "Insure" : "No", tc });
+        st.plays++;
+        if (ok) st.playsOk++;
+        sync();
+        note(ok, ok ? (insured ? "Insured" : "No insurance") : `${right ? "Insure" : "Don't insure"} at TC ${signed(tc, 1)}`);
+        if (!ok) miss({ what: "insurance", player: [...user.hands[0].cards], up: dealer[0], picked: insured ? "I" : "NI", correct: right ? "I" : "NI", tc });
       }
 
       if (!(up >= 10 && dealerBJ)) {
-        for (let si = 0; si < seats.length; si++) {
-          const seat = seats[si];
+        for (const seat of seats) {
           if (!seat.user) {
             const h = seat.hands[0];
             if (handInfo(h.cards).blackjack) continue;
-            seat.active = 0;
             for (;;) {
               if (handInfo(h.cards).total >= 21) break;
               const a = basicAction(h.cards, up, rules, { double: h.cards.length === 2, split: false, surrender: false });
@@ -216,7 +236,6 @@ export function CasinoTrainer() {
             }
             continue;
           }
-          // The user's seat
           for (let hi = 0; hi < seat.hands.length; hi++) {
             seat.active = hi;
             render();
@@ -226,25 +245,20 @@ export function CasinoTrainer() {
               h.cards.push(draw());
               render();
             }
-            const splitAces = h.fromSplit && h.cards[0].rank === "A";
-            if (splitAces) continue;
+            if (h.fromSplit && h.cards[0].rank === "A") continue;
             if (!h.fromSplit && handInfo(h.cards).blackjack) continue;
             for (;;) {
               if (handInfo(h.cards).total >= 21) break;
               const allowed = allowedFor(h.cards, rules, { afterSplit: !!h.fromSplit, splitsLeft: seat.hands.length < 4 });
               const tc = tcNow();
               const right = indexAction(h.cards, up, rules, tc, level, allowed);
-              const a = await ask<Action>({ kind: "play", allowed } as never);
+              const a = await ask({ kind: "play", allowed });
               const ok = a === right.action;
-              setStats((s) => ({ ...s, plays: s.plays + 1, playsOk: s.playsOk + (ok ? 1 : 0) }));
-              const label = `${handLabel(h.cards)} v ${upLabel(up)}`;
-              note(
-                ok,
-                ok
-                  ? ACTION_NAMES[a]
-                  : `${label}: ${ACTION_NAMES[right.action]}${right.deviation ? ` (index ${deviationTitle(right.deviation)} at ${indexLabel(right.deviation.index)})` : ""}, TC ${indexLabel(tc)}`,
-              );
-              if (!ok) miss({ what: label, picked: a, correct: right.action, tc });
+              st.plays++;
+              if (ok) st.playsOk++;
+              sync();
+              note(ok, ok ? ACTION_NAMES[a] : `${ACTION_NAMES[right.action]}${right.deviation ? `: ${deviationTitle(right.deviation)}` : ""} · TC ${signed(tc, 1)}`);
+              if (!ok) miss({ what: "play", player: [...h.cards], up: dealer[0], picked: a, correct: right.action, tc });
               if (a === "S") break;
               if (a === "R") {
                 h.surrendered = true;
@@ -277,7 +291,7 @@ export function CasinoTrainer() {
       see(dealer[1]);
       render();
       await sleep(speedRef.current);
-      const live = seats.some((s) => s.hands.some((h) => !h.surrendered && !handInfo(h.cards).bust && !(handInfo(h.cards).blackjack && !h.fromSplit)));
+      const live = seats.some((x) => x.hands.some((h) => !h.surrendered && !handInfo(h.cards).bust && !(handInfo(h.cards).blackjack && !h.fromSplit)));
       if (!dealerBJ && live) {
         while (dealerShouldHit(dealer, rules)) {
           dealer.push(draw());
@@ -286,7 +300,7 @@ export function CasinoTrainer() {
         }
       }
 
-      // Settle the user's hands
+      // Settle
       const d = handInfo(dealer);
       let won = 0;
       for (const h of user.hands) {
@@ -305,84 +319,156 @@ export function CasinoTrainer() {
       }
       if (insured) won += d.blackjack ? bet : -bet / 2;
       render();
-      setStats((s) => ({ ...s, units: s.units + won, rounds: s.rounds + 1 }));
+      st.units += won;
+      st.hands++;
+      handsPlayed++;
+      sync();
       await sleep(Math.max(1200, speedRef.current * 3));
     }
-  }, [rules, bots, betting, maxUnits, level, sleep]);
+    return { st, errs };
+  }, [rules, s, sleep]);
 
   const start = () => {
     stopRef.current = false;
-    setStats({ plays: 0, playsOk: 0, bets: 0, betsOk: 0, units: 0, rounds: 0 });
-    setMistakes([]);
-    setRunning(true);
-    run().catch((e) => {
-      if (!(e instanceof Stopped)) throw e;
-    });
+    setPhase("play");
+    run()
+      .then(({ st, errs }) => {
+        if (s.official) {
+          const rec: SessionRecord = {
+            id: `${Date.now()}`,
+            date: new Date().toISOString(),
+            rules: rulesLabel(rules),
+            level: s.level,
+            hands: st.hands,
+            plays: st.plays,
+            playsOk: st.playsOk,
+            bets: st.bets,
+            betsOk: st.betsOk,
+            units: st.units,
+            ramp: s.ramp,
+            silent: s.silent,
+            mistakes: errs.slice(0, 200),
+          };
+          setSessions((all) => [rec, ...all]);
+        }
+        setPhase("results");
+      })
+      .catch((e) => {
+        if (!(e instanceof Stopped)) throw e;
+      });
   };
   const stop = () => {
     stopRef.current = true;
     setPrompt(null);
-    setRunning(false);
+    setPhase(stats.hands > 0 ? "results" : "setup");
   };
-  useEffect(() => () => {
-    stopRef.current = true;
-  }, []);
+  useEffect(
+    () => () => {
+      stopRef.current = true;
+    },
+    [],
+  );
 
   const onPlay = useCallback((a: Action) => prompt?.kind === "play" && prompt.resolve(a), [prompt]);
   const chip = (on: boolean) => `chip ${on ? "bg-emerald-600" : "bg-white/10 text-white/60"}`;
+  const maxBet = Math.max(1, ...s.ramp);
+  const betChoices = Array.from(new Set([...(s.ramp.includes(0) ? [0] : []), ...Array.from({ length: maxBet }, (_, i) => i + 1)]));
 
-  if (!running) {
+  if (phase === "results") {
+    return (
+      <Results
+        stats={stats}
+        mistakes={mistakes}
+        betting={s.betting}
+        official={s.official}
+        onAgain={start}
+        onSetup={() => setPhase("setup")}
+      />
+    );
+  }
+
+  if (phase === "setup") {
     return (
       <div className="mx-auto max-w-4xl space-y-4">
         <h1 className="text-2xl font-bold">All-in-one table</h1>
         <div className="panel space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-28 text-sm text-white/50">Index chart</span>
+          <Row label="Index chart">
             {LEVELS.map((l) => (
-              <button key={l} type="button" onClick={() => setLevel(l)} className={chip(level === l)}>
-                {l[0].toUpperCase() + l.slice(1)}
+              <button key={l} type="button" onClick={() => set({ level: l })} className={chip(s.level === l)}>
+                {LEVEL_LABEL[l]}
               </button>
             ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-28 text-sm text-white/50">Other players</span>
+          </Row>
+          <Row label="Other players">
             {[0, 1, 2, 3, 4].map((n) => (
-              <button key={n} type="button" onClick={() => setBots(n)} className={chip(bots === n)}>
+              <button key={n} type="button" onClick={() => set({ bots: n })} className={chip(s.bots === n)}>
                 {n}
               </button>
             ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-28 text-sm text-white/50">Bet sizing</span>
-            <button type="button" onClick={() => setBetting(!betting)} className={chip(betting)}>
-              <Coins className="inline size-4" /> {betting ? "On" : "Off"}
+          </Row>
+          <Row label="Hands">
+            {SESSION_LENGTHS.map((n) => (
+              <button key={n} type="button" onClick={() => set({ length: n })} className={chip(s.length === n)}>
+                {n === 0 ? "∞" : n}
+              </button>
+            ))}
+          </Row>
+          <Row label="Bet sizing">
+            <button type="button" onClick={() => set({ betting: !s.betting })} className={chip(s.betting)}>
+              <Coins className="inline size-4" /> {s.betting ? "On" : "Off"}
             </button>
-            {betting &&
-              [8, 12].map((n) => (
-                <button key={n} type="button" onClick={() => setMaxUnits(n)} className={chip(maxUnits === n)}>
-                  1-{n}
-                </button>
-              ))}
-          </div>
-          {betting && (
-            <p className="text-xs text-white/50">
-              Ramp: TC +1 or less bet 1 unit, then 2 units per true count above +1 (TC +2 = 2, +3 = 4, +4 = 6 ...), up to {maxUnits}.
-            </p>
+          </Row>
+          {s.betting && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-28 text-sm text-white/50">Spread (units)</span>
+              <div className="grid flex-1 grid-cols-7 gap-1 text-center">
+                {RAMP_LABELS.map((l, i) => (
+                  <label key={l} className="block">
+                    <div className="font-mono text-xs text-white/50">TC {l}</div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={s.ramp[i]}
+                      onChange={(e) => set({ ramp: s.ramp.map((x, j) => (j === i ? Math.max(0, Math.round(Number(e.target.value))) : x)) })}
+                      className="w-full rounded-lg bg-white/10 py-1 text-center font-mono outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
           )}
+          <Row label="Mistakes">
+            <button type="button" onClick={() => set({ silent: false })} className={chip(!s.silent)}>
+              <Eye className="inline size-4" /> Show as I play
+            </button>
+            <button type="button" onClick={() => set({ silent: true })} className={chip(s.silent)} title="Silent mode: see mistakes only at the end">
+              <VolumeX className="inline size-4" /> Silent
+            </button>
+          </Row>
+          <Row label="Session">
+            <button type="button" onClick={() => set({ official: false })} className={chip(!s.official)}>
+              Practice
+            </button>
+            <button type="button" onClick={() => set({ official: true })} className={chip(s.official)} title="Official sessions are saved to your history">
+              <BadgeCheck className="inline size-4" /> Official
+            </button>
+          </Row>
           <div className="flex flex-wrap items-center gap-3">
             <span className="w-28 text-sm text-white/50">Deal speed</span>
-            <input type="range" min={100} max={1000} step={50} value={1100 - speed} onChange={(e) => setSpeed(1100 - Number(e.target.value))} className="w-48 accent-emerald-500" />
+            <input type="range" min={100} max={1000} step={50} value={1100 - s.speed} onChange={(e) => set({ speed: 1100 - Number(e.target.value) })} className="w-48 accent-emerald-500" />
           </div>
           <button type="button" className="btn-primary" onClick={start}>
             <Play className="size-4" /> Sit down
           </button>
         </div>
+        <SessionHistory sessions={sessions} onDelete={(id) => setSessions((all) => all.filter((x) => x.id !== id))} />
       </div>
     );
   }
 
   const tc = remaining > 0 ? rc / (remaining / 52) : 0;
-  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-");
+  const showMistakes = !s.silent;
 
   return (
     <div className="space-y-4">
@@ -390,49 +476,56 @@ export function CasinoTrainer() {
         <button type="button" className="btn-ghost" onClick={stop} title="Leave the table">
           <Square className="size-4" />
         </button>
-        <button type="button" className={`btn-ghost ${marks ? "ring-2 ring-emerald-500" : ""}`} onClick={() => setMarks((m) => !m)} title="Deck ruler on the shoe">
+        <button type="button" className={`btn-ghost ${s.marks ? "ring-2 ring-emerald-500" : ""}`} onClick={() => set({ marks: !s.marks })} title="Deck ruler on the shoe">
           <Ruler className="size-4" />
         </button>
-        <button type="button" className="btn-ghost" onClick={() => setShowCount((s) => !s)} title="Show the count (cheat)">
-          {showCount ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-        </button>
-        {showCount && (
+        {!s.official && (
+          <button type="button" className="btn-ghost" onClick={() => setShowCount((x) => !x)} title="Show the count (practice only)">
+            {showCount ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+          </button>
+        )}
+        {showCount && !s.official && (
           <span className="rounded-lg bg-black/40 px-3 py-1.5 font-mono text-sm">
-            RC {indexLabel(rc)} · {(remaining / 52).toFixed(1)}D · TC {tc.toFixed(1)}
+            RC {signed(rc)} · {(remaining / 52).toFixed(1)}D · TC {signed(tc, 1)}
+          </span>
+        )}
+        {s.official && (
+          <span className="flex items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-1 text-xs text-amber-200">
+            <BadgeCheck className="size-4" /> Official
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-4 font-mono text-sm">
-          <span title="Correct plays">Plays {pct(stats.playsOk, stats.plays)}</span>
-          {betting && <span title="Correct bets">Bets {pct(stats.betsOk, stats.bets)}</span>}
+          <span title="Hands">
+            {stats.hands}
+            {s.length ? `/${s.length}` : ""}
+          </span>
+          {showMistakes && <span title="Correct plays">Plays {pct(stats.playsOk, stats.plays)}</span>}
+          {showMistakes && s.betting && <span title="Correct bets">Bets {pct(stats.betsOk, stats.bets)}</span>}
           <span title="Units won" className={stats.units >= 0 ? "text-emerald-300" : "text-rose-300"}>
-            <Coins className="inline size-4" /> {stats.units > 0 ? "+" : ""}
-            {stats.units}
+            <Coins className="inline size-4" /> {signed(stats.units, stats.units % 1 ? 1 : 0)}
           </span>
         </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="space-y-3">
-          <div className="felt flex min-h-[440px] flex-col justify-between rounded-[2rem] p-6">
+          <div className="felt flex min-h-[460px] flex-col justify-between rounded-[2rem] p-6">
             <div className="flex flex-col items-center gap-2">
               <CardRow cards={view.dealer} hideSecond={view.holeHidden} />
               {banner && <div className="text-sm text-amber-300">{banner}</div>}
             </div>
             <div className="flex flex-wrap items-end justify-center gap-4">
-              {view.seats.map((s, i) => (
-                <div key={i} className={`flex min-h-32 min-w-24 flex-col items-center justify-end gap-1 rounded-xl p-2 ${s.user ? "border-2 border-amber-300/70 bg-black/20" : "border border-white/10"}`}>
+              {view.seats.map((x, i) => (
+                <div key={i} className={`flex min-h-36 min-w-28 flex-col items-center justify-end gap-1 rounded-xl p-2 ${x.user ? "border-2 border-amber-300/70 bg-black/20" : "border border-white/10"}`}>
                   <div className="flex gap-3">
-                    {s.hands.map((h, hi) => (
-                      <div key={hi} className={`flex flex-col items-center gap-1 ${s.user && s.hands.length > 1 && hi === s.active ? "rounded-lg ring-2 ring-amber-300" : ""}`}>
-                        <CardRow cards={h.cards} size={s.user ? "md" : "sm"} />
-                        {s.user && (
+                    {x.hands.map((h, hi) => (
+                      <div key={hi} className={`flex flex-col items-center gap-1 rounded-lg ${x.user && x.hands.length > 1 && hi === x.active ? "ring-2 ring-amber-300" : ""}`}>
+                        <CardRow cards={h.cards} size="md" />
+                        {x.user && (
                           <div className="flex items-center gap-1 font-mono text-xs">
                             <Coins className="size-3" /> {h.bet * (h.doubled ? 2 : 1)}
                             {h.outcome !== undefined && (
-                              <span className={h.outcome > 0 ? "text-emerald-300" : h.outcome < 0 ? "text-rose-300" : "text-white/60"}>
-                                {h.outcome > 0 ? "+" : ""}
-                                {h.outcome}
-                              </span>
+                              <span className={h.outcome > 0 ? "text-emerald-300" : h.outcome < 0 ? "text-rose-300" : "text-white/60"}>{signed(h.outcome, h.outcome % 1 ? 1 : 0)}</span>
                             )}
                           </div>
                         )}
@@ -444,19 +537,11 @@ export function CasinoTrainer() {
             </div>
           </div>
           <div className="flex min-h-8 justify-center">
-            {flash && (
-              <div className={`flex items-center gap-2 font-semibold ${flash.ok ? "text-emerald-300" : "text-rose-300"}`}>
-                {flash.ok ? <Check className="size-5" /> : <X className="size-5" />}
-                {flash.text}
-              </div>
-            )}
+            {flash && <div className={`rounded-lg px-3 py-1 font-semibold ${flash.ok ? "text-emerald-300" : "bg-rose-600/30 text-rose-200"}`}>{flash.text}</div>}
           </div>
           <div className="flex min-h-24 justify-center">
             {prompt?.kind === "play" && (
-              <ActionButtons
-                onPick={onPlay}
-                enabled={{ H: true, S: true, D: prompt.allowed.double, P: prompt.allowed.split, R: prompt.allowed.surrender }}
-              />
+              <ActionButtons onPick={onPlay} enabled={{ H: true, S: true, D: prompt.allowed.double, P: prompt.allowed.split, R: prompt.allowed.surrender }} />
             )}
             {prompt?.kind === "insurance" && (
               <div className="flex gap-3">
@@ -471,14 +556,14 @@ export function CasinoTrainer() {
               </div>
             )}
             {prompt?.kind === "bet" && (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {BET_OPTIONS.filter((b) => b <= maxUnits).map((b) => (
+              <div className="flex max-w-xl flex-wrap items-center justify-center gap-2">
+                {betChoices.map((b) => (
                   <button
                     key={b}
                     type="button"
                     onClick={() => prompt.resolve(b)}
-                    title={`Bet ${b} units`}
-                    className="flex size-14 items-center justify-center rounded-full border-4 border-dashed border-white/60 bg-rose-700 font-mono text-lg font-bold shadow-lg hover:bg-rose-600"
+                    title={b === 0 ? "Sit out this round" : `Bet ${b} units`}
+                    className={`flex size-12 items-center justify-center rounded-full border-4 border-dashed border-white/60 font-mono text-base font-bold shadow-lg ${b === 0 ? "bg-zinc-600 hover:bg-zinc-500" : "bg-rose-700 hover:bg-rose-600"}`}
                   >
                     {b}
                   </button>
@@ -489,20 +574,11 @@ export function CasinoTrainer() {
         </div>
         <div className="space-y-4">
           <div className="panel">
-            <Shoe decks={rules.decks} remaining={remaining} marks={marks} className="w-full" />
+            <Shoe decks={rules.decks} remaining={remaining} marks={s.marks} className="w-full" />
           </div>
-          {mistakes.length > 0 && (
-            <div className="panel max-h-96 space-y-1 overflow-y-auto text-sm">
-              <h2 className="mb-2 font-semibold">Mistakes</h2>
-              {mistakes.map((m, i) => (
-                <div key={i} className="flex items-center gap-2 font-mono text-xs">
-                  <span className="w-28 truncate text-white/70">{m.what}</span>
-                  <span className="text-rose-300">{isAction(m.picked) ? <ActionIcon action={m.picked} /> : m.picked}</span>
-                  <span className="text-white/30">→</span>
-                  <span className="text-emerald-300">{isAction(m.correct) ? <ActionIcon action={m.correct} /> : m.correct}</span>
-                  <span className="ml-auto text-white/40">TC {indexLabel(m.tc)}</span>
-                </div>
-              ))}
+          {showMistakes && mistakes.length > 0 && (
+            <div className="panel max-h-96 space-y-1 overflow-y-auto">
+              <MistakeList mistakes={mistakes} compact />
             </div>
           )}
         </div>
@@ -511,6 +587,164 @@ export function CasinoTrainer() {
   );
 }
 
-function isAction(x: string): x is Action {
-  return x === "H" || x === "S" || x === "D" || x === "P" || x === "R";
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="w-28 text-sm text-white/50">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Pick({ v }: { v: string }) {
+  if (v === "I") return <ShieldCheck className="size-4" />;
+  if (v === "NI") return <ShieldX className="size-4" />;
+  if (v === "H" || v === "S" || v === "D" || v === "P" || v === "R") return <ActionIcon action={v} />;
+  return (
+    <span className="flex items-center gap-1">
+      <Coins className="size-4" />
+      {v}
+    </span>
+  );
+}
+
+function MistakeList({ mistakes, compact = false }: { mistakes: Mistake[]; compact?: boolean }) {
+  if (compact) {
+    return (
+      <>
+        {mistakes.map((m, i) => (
+          <div key={i} className="flex items-center gap-2 text-xs">
+            {m.up && <PlayingCard card={m.up} size="sm" />}
+            {m.player && <CardRow cards={m.player} size="sm" />}
+            {!m.player && <span className="w-10 text-white/60">Bet</span>}
+            <span className="rounded bg-rose-600/70 px-1.5 py-0.5">
+              <Pick v={m.picked} />
+            </span>
+            <ArrowRight className="size-3 text-white/30" />
+            <span className="rounded bg-emerald-600 px-1.5 py-0.5">
+              <Pick v={m.correct} />
+            </span>
+            <span className="ml-auto font-mono text-white/40">{signed(m.tc, 1)}</span>
+          </div>
+        ))}
+      </>
+    );
+  }
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {mistakes.map((m, i) => (
+        <div key={i} className="felt flex flex-col items-center gap-3 rounded-2xl p-4">
+          <div className="rounded-lg bg-black/40 px-3 py-1 font-mono text-sm">TC {signed(m.tc, 1)}</div>
+          {m.up && <PlayingCard card={m.up} size="md" />}
+          {m.player ? <CardRow cards={m.player} size="md" /> : <div className="text-white/60">Bet size</div>}
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-rose-600/80 px-2.5 py-1">
+              <Pick v={m.picked} />
+            </span>
+            <ArrowRight className="size-4 text-white/40" />
+            <span className="rounded-lg bg-emerald-600 px-2.5 py-1">
+              <Pick v={m.correct} />
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Results({
+  stats,
+  mistakes,
+  betting,
+  official,
+  onAgain,
+  onSetup,
+}: {
+  stats: Stats;
+  mistakes: Mistake[];
+  betting: boolean;
+  official: boolean;
+  onAgain: () => void;
+  onSetup: () => void;
+}) {
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      <div className="panel space-y-4 py-6">
+        <div className="flex flex-wrap items-center justify-center gap-8 text-center">
+          <Big label="Hands" value={String(stats.hands)} />
+          <Big label="Plays right" value={pct(stats.playsOk, stats.plays)} tone={stats.plays && stats.playsOk / stats.plays >= 0.9 ? "good" : "bad"} />
+          {betting && <Big label="Bets right" value={pct(stats.betsOk, stats.bets)} tone={stats.bets && stats.betsOk / stats.bets >= 0.9 ? "good" : "bad"} />}
+          <Big label="Units" value={signed(stats.units, stats.units % 1 ? 1 : 0)} tone={stats.units >= 0 ? "good" : "bad"} />
+        </div>
+        {official && (
+          <div className="flex items-center justify-center gap-1 text-sm text-amber-200">
+            <BadgeCheck className="size-4" /> Saved to your session history
+          </div>
+        )}
+        <div className="flex justify-center gap-2">
+          <button type="button" className="btn-primary" onClick={onAgain}>
+            <RotateCcw className="size-4" /> Again
+          </button>
+          <button type="button" className="btn-ghost" onClick={onSetup}>
+            Settings
+          </button>
+        </div>
+      </div>
+      {mistakes.length > 0 && <MistakeList mistakes={mistakes} />}
+    </div>
+  );
+}
+
+function Big({ label, value, tone }: { label: string; value: string; tone?: "good" | "bad" }) {
+  return (
+    <div>
+      <div className={`font-mono text-4xl font-bold ${tone === "good" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : ""}`}>{value}</div>
+      <div className="text-xs text-white/50">{label}</div>
+    </div>
+  );
+}
+
+function SessionHistory({ sessions, onDelete }: { sessions: SessionRecord[]; onDelete: (id: string) => void }) {
+  if (!sessions.length) return null;
+  return (
+    <div className="panel space-y-2">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <History className="size-4" /> Official sessions
+      </h2>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-white/50">
+            <tr>
+              <th className="py-1">Date</th>
+              <th>Game</th>
+              <th>Chart</th>
+              <th className="text-right">Hands</th>
+              <th className="text-right">Plays</th>
+              <th className="text-right">Bets</th>
+              <th className="text-right">Units</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody className="font-mono">
+            {sessions.map((x) => (
+              <tr key={x.id} className="border-t border-white/5">
+                <td className="py-1.5">{new Date(x.date).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
+                <td className="text-xs text-white/60">{x.rules}</td>
+                <td>{LEVEL_LABEL[x.level]}</td>
+                <td className="text-right">{x.hands}</td>
+                <td className="text-right">{pct(x.playsOk, x.plays)}</td>
+                <td className="text-right">{pct(x.betsOk, x.bets)}</td>
+                <td className={`text-right ${x.units >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{signed(x.units, x.units % 1 ? 1 : 0)}</td>
+                <td className="text-right">
+                  <button type="button" onClick={() => onDelete(x.id)} title="Delete this session" className="text-white/30 hover:text-rose-300">
+                    <Trash2 className="size-4" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
