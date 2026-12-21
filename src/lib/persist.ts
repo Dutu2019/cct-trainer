@@ -1,57 +1,83 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { supabase } from "./supabase";
+
+/**
+ * Settings saved to the signed-in user's row in the `settings` table. The
+ * whole set is loaded once at sign-in (see auth.tsx), kept in memory, and
+ * each change is written back after a short pause.
+ */
 
 type Listener = () => void;
 const listeners = new Map<string, Set<Listener>>();
-const cache = new Map<string, { raw: string | null; value: unknown }>();
+const values = new Map<string, unknown>();
+const cache = new Map<string, { raw: unknown; value: unknown }>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+let userId: string | null = null;
 
-function readKey<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  const raw = window.localStorage.getItem(key);
-  const hit = cache.get(key);
-  if (hit && hit.raw === raw) return hit.value as T;
-  let value: T = fallback;
-  if (raw !== null) {
-    try {
-      const parsed = JSON.parse(raw);
-      value =
-        fallback && typeof fallback === "object" && !Array.isArray(fallback) && parsed && typeof parsed === "object"
-          ? ({ ...fallback, ...parsed } as T)
-          : (parsed as T);
-    } catch {
-      value = fallback;
-    }
-  }
-  cache.set(key, { raw, value });
-  return value;
-}
+const SAVE_DELAY_MS = 500;
 
 function emit(key: string) {
   listeners.get(key)?.forEach((l) => l());
 }
 
-/** Writes a value to local storage and updates every component using that key. */
+/** Replaces the in-memory settings with a user's rows (or clears them on sign-out). */
+export function loadSettings(uid: string | null, rows: { key: string; value: unknown }[]) {
+  timers.forEach((t) => clearTimeout(t));
+  timers.clear();
+  userId = uid;
+  const keys = new Set([...values.keys(), ...rows.map((r) => r.key)]);
+  values.clear();
+  cache.clear();
+  for (const r of rows) values.set(r.key, r.value);
+  keys.forEach(emit);
+}
+
+function readKey<T>(key: string, fallback: T): T {
+  const raw = values.get(key);
+  if (raw === undefined) return fallback;
+  const hit = cache.get(key);
+  if (hit && hit.raw === raw) return hit.value as T;
+  const value =
+    fallback && typeof fallback === "object" && !Array.isArray(fallback) && raw && typeof raw === "object"
+      ? ({ ...fallback, ...raw } as T)
+      : (raw as T);
+  cache.set(key, { raw, value });
+  return value;
+}
+
+/** Updates a setting everywhere on the page and saves it for the signed-in user. */
 export function writeKey<T>(key: string, value: T) {
-  window.localStorage.setItem(key, JSON.stringify(value));
+  values.set(key, value);
   emit(key);
+  if (!userId) return;
+  const uid = userId;
+  clearTimeout(timers.get(key));
+  timers.set(
+    key,
+    setTimeout(() => {
+      timers.delete(key);
+      supabase()
+        .from("settings")
+        .upsert({ user_id: uid, key, value, updated_at: new Date().toISOString() })
+        .then(({ error }) => error && console.warn(`Could not save setting ${key}:`, error.message));
+    }, SAVE_DELAY_MS),
+  );
 }
 
 /**
- * State saved in this browser's local storage under `key`. Objects are merged
- * over `fallback`, so new settings get their defaults. `fallback` must be a
- * stable value (a module-level constant).
+ * A setting saved to the user's account under `key`. Objects are merged over
+ * `fallback`, so new settings get their defaults. `fallback` must be a stable
+ * value (a module-level constant).
  */
 export function usePersisted<T>(key: string, fallback: T): [T, (next: T | ((prev: T) => T)) => void] {
   const subscribe = useCallback(
     (cb: Listener) => {
       if (!listeners.has(key)) listeners.set(key, new Set());
       listeners.get(key)!.add(cb);
-      const onStorage = (e: StorageEvent) => e.key === key && cb();
-      window.addEventListener("storage", onStorage);
       return () => {
         listeners.get(key)!.delete(cb);
-        window.removeEventListener("storage", onStorage);
       };
     },
     [key],

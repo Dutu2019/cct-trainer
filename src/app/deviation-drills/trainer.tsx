@@ -2,12 +2,14 @@
 
 import { Play } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { type CountView, Drill, type Question, type Rules4Drill } from "@/components/Drill";
+import { type CountView, Drill, type DrillResult, type Question, type Rules4Drill } from "@/components/Drill";
+import { SessionHistory } from "@/components/SessionHistory";
 import { cardOfValue, randomCard, randomInt } from "@/lib/cards";
 import { LEVELS, LEVEL_LABEL, type Level, deviationTitle, deviationsFor, indexAction, takeInsurance } from "@/lib/deviations";
 import { cardsFor, randomHand } from "@/lib/hands";
+import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
-import type { Rules } from "@/lib/rules";
+import { type Rules, rulesLabel } from "@/lib/rules";
 import { allowedFor } from "@/lib/strategy";
 import { useRules } from "@/lib/useRules";
 
@@ -65,7 +67,27 @@ export function DeviationTrainer() {
     [rules, s.level],
   );
 
-  if (running) return <Drill count={s.count} makeQuestion={makeQuestion} logic={logic} view={s.view} onExit={() => setRunning(false)} />;
+  const onFinish = useCallback(
+    (r: DrillResult) =>
+      void saveSession(
+        "deviations",
+        {
+          rules: rulesLabel(rules),
+          hands: r.hands,
+          decisions: r.decisions,
+          correct: r.correct,
+          missed: r.decisions - r.correct,
+          pct: r.decisions ? r.correct / r.decisions : 1,
+          retry: r.retry,
+          level: s.level,
+          view: s.view,
+        },
+        { missed: r.missed },
+      ),
+    [rules, s.level, s.view],
+  );
+
+  if (running) return <Drill count={s.count} makeQuestion={makeQuestion} logic={logic} view={s.view} onExit={() => setRunning(false)} onFinish={onFinish} />;
 
   const chip = (on: boolean) => `chip ${on ? "bg-emerald-600" : "bg-white/10 text-white/60"}`;
   return (
@@ -113,6 +135,7 @@ export function DeviationTrainer() {
           True count = running count ÷ decks left, rounded down. The count updates as cards come out. Dealer aces ask about insurance first.
         </p>
       </div>
+      <SessionHistory kind="deviations" />
     </div>
   );
 }

@@ -19,6 +19,15 @@ export interface Question {
 
 export type CountView = "tc" | "rc";
 
+/** What a finished drill reports, for saving to the history. */
+export interface DrillResult {
+  hands: number;
+  decisions: number;
+  correct: number;
+  retry: boolean;
+  missed: { player: Card[]; up: Card; picked: string; correct: string; count?: string }[];
+}
+
 export interface Rules4Drill {
   /** The right play, given the hand, the allowed plays and the true count (if counting). */
   answer: (cards: Card[], up: number, allowed: Allowed, tc: number) => { action: Action; why?: string };
@@ -76,12 +85,15 @@ export function Drill({
   logic,
   view,
   onExit,
+  onFinish,
 }: {
   count: number;
   makeQuestion: () => Question;
   logic: Rules4Drill;
   view?: CountView;
   onExit: () => void;
+  /** Called once when the last hand is done. */
+  onFinish?: (r: DrillResult) => void;
 }) {
   const [play, setPlay] = useState<Play>(() => newPlay(makeQuestion()));
   const [handsDone, setHandsDone] = useState(0);
@@ -89,6 +101,7 @@ export function Drill({
   const [pending, setPending] = useState<{ d: Decision; apply: () => void } | null>(null);
   const [retry, setRetry] = useState<Question[] | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reported = useRef(false);
 
   const total = retry ? retry.length : count;
   const finished = handsDone >= total;
@@ -211,8 +224,21 @@ export function Drill({
     if (timer.current) clearTimeout(timer.current);
   }, []);
 
+  useEffect(() => {
+    if (!finished || reported.current) return;
+    reported.current = true;
+    onFinish?.({
+      hands: total,
+      decisions: decisions.length,
+      correct: decisions.filter((d) => d.ok).length,
+      retry: retry !== null,
+      missed: decisions.filter((d) => !d.ok).map((d) => ({ player: d.player, up: d.up, picked: d.picked, correct: d.correct, count: d.count })),
+    });
+  }, [finished, total, decisions, retry, onFinish]);
+
   const restart = (list: Question[] | null) => {
     if (timer.current) clearTimeout(timer.current);
+    reported.current = false;
     setRetry(list);
     setPlay(newPlay(list ? list[0] : makeQuestion()));
     setHandsDone(0);
