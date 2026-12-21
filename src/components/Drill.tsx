@@ -107,6 +107,7 @@ export function Drill({
   const tc = play.rc / decks;
   const up = cardValue(play.q.up.rank);
   const hand = play.hands[play.active];
+  const isSplit = play.hands.length > 1;
 
   const nextQuestion = useCallback(() => {
     const done = handsDone + 1;
@@ -298,13 +299,13 @@ export function Drill({
         <span className="font-mono text-rose-300">{decisions.filter((d) => !d.ok).length}</span>
       </div>
 
-      <div className="felt flex min-h-96 flex-col items-center justify-center gap-6 rounded-[2rem] p-6">
+      <div className="felt flex min-h-96 flex-col items-center justify-center gap-4 rounded-[2rem] p-4 sm:gap-6 sm:p-6">
         {counting && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">{countText(play.rc, decks, view ?? "tc")}</div>}
         <PlayingCard card={play.q.up} size="lg" />
-        <div className="flex flex-wrap justify-center gap-6">
+        <div className={isSplit ? "grid grid-cols-2 gap-2 sm:gap-4" : "flex justify-center"}>
           {play.hands.map((h, i) => (
-            <div key={i} className={`rounded-xl p-1 ${play.hands.length > 1 && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
-              <CardRow cards={h.cards} size="lg" />
+            <div key={i} className={`flex justify-center rounded-xl p-1 ${isSplit && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
+              <CardRow cards={h.cards} size={isSplit ? "split" : "lg"} />
             </div>
           ))}
         </div>
