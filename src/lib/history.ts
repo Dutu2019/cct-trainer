@@ -49,8 +49,14 @@ export interface ChartsSummary {
   pct: number;
 }
 
+/** What the count page asks for. */
+export type CountMode = "both" | "count" | "decks";
+export const COUNT_MODE_LABEL: Record<CountMode, string> = { both: "Both", count: "Count only", decks: "Decks only" };
+
 export interface CountSummary {
   rules: string;
+  /** Missing on sessions saved before modes existed, which asked for both. */
+  mode?: CountMode;
   asked: number;
   rcOk: number;
   decksOk: number;

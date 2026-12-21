@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import { LEVEL_LABEL, signed } from "@/lib/deviations";
 import {
+  COUNT_MODE_LABEL,
   type ChartsSummary,
   type CountSummary,
   type DrillSummary,
@@ -66,12 +67,13 @@ export const COLUMNS: { [K in SessionKind]: Column<StoredSession<K>["summary"]>[
   ],
   count: [
     { label: "Rules", cell: (s: CountSummary) => <Rules r={s.rules} /> },
+    { label: "Practice", cell: (s: CountSummary) => COUNT_MODE_LABEL[s.mode ?? "both"] },
     { label: "Time", right: true, cell: (s: CountSummary) => duration(s.seconds) },
     { label: "Speed", right: true, title: "Seconds per card", cell: (s: CountSummary) => `${(s.speedMs / 1000).toFixed(2)}s` },
     { label: "Players", right: true, cell: (s: CountSummary) => s.players },
     { label: "Asked", right: true, cell: (s: CountSummary) => s.asked },
-    { label: "RC right", right: true, cell: (s: CountSummary) => <Score a={s.rcOk} b={s.asked} /> },
-    { label: "Decks right", right: true, cell: (s: CountSummary) => <Score a={s.decksOk} b={s.asked} /> },
+    { label: "RC right", right: true, cell: (s: CountSummary) => <Score a={s.rcOk} b={s.mode === "decks" ? 0 : s.asked} /> },
+    { label: "Decks right", right: true, cell: (s: CountSummary) => <Score a={s.decksOk} b={s.mode === "count" ? 0 : s.asked} /> },
   ],
   table: [
     { label: "Rules", cell: (s: TableSummary) => <Rules r={s.rules} /> },
