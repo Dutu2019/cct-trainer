@@ -20,3 +20,13 @@ Cards are from [letele/playing-cards](https://github.com/letele/playing-cards).
 npm install
 npm run dev
 ```
+
+## Accounts (Supabase)
+
+Sign-in (Google), settings and session history live in Supabase. The project URL
+and publishable key are in `src/lib/supabase.ts` (override with
+`NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
+
+- Tables, access rules and the admin flag: run `supabase/schema.sql` in the Supabase SQL editor.
+- Supabase > Authentication > URL Configuration: add `https://<site>/**` and `http://localhost:3000/**` to Redirect URLs.
+- Make someone an admin: `update public.profiles set is_admin = true where email = '...';`

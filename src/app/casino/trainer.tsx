@@ -1,16 +1,18 @@
 "use client";
 
-import { ArrowRight, BadgeCheck, Coins, Eye, EyeOff, History, Play, RotateCcw, Ruler, ShieldCheck, ShieldX, Square, Trash2, VolumeX } from "lucide-react";
+import { ArrowRight, BadgeCheck, Coins, Eye, EyeOff, Play, RotateCcw, Ruler, ShieldCheck, ShieldX, Square, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionButtons, ActionIcon } from "@/components/ActionButtons";
 import { CardRow, PlayingCard } from "@/components/PlayingCard";
+import { SessionHistory } from "@/components/SessionHistory";
 import { Shoe } from "@/components/Shoe";
 import { type Card, buildShoe, cardValue, handInfo, hiLo } from "@/lib/cards";
 import { LEVELS, LEVEL_LABEL, type Level, deviationTitle, indexAction, signed, takeInsurance } from "@/lib/deviations";
 import { RAMP_LABELS } from "@/lib/ev";
-import { usePersisted, useSettings } from "@/lib/persist";
+import { saveSession } from "@/lib/history";
+import { useSettings } from "@/lib/persist";
 import { rulesLabel } from "@/lib/rules";
-import { type Mistake, NO_SESSIONS, SESSIONS_KEY, type SessionRecord } from "@/lib/sessions";
+import type { Mistake } from "@/lib/sessions";
 import { ACTION_NAMES, type Action, type Allowed, allowedFor, basicAction } from "@/lib/strategy";
 import { dealerShouldHit } from "@/lib/table";
 import { useRules } from "@/lib/useRules";
@@ -69,7 +71,6 @@ const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-"
 export function CasinoTrainer() {
   const [rules] = useRules();
   const [s, set] = useSettings("cct-table", DEFAULTS);
-  const [sessions, setSessions] = usePersisted<SessionRecord[]>(SESSIONS_KEY, NO_SESSIONS);
 
   const [phase, setPhase] = useState<"setup" | "play" | "results">("setup");
   const [view, setView] = useState<View>({ dealer: [], holeHidden: true, seats: [] });
@@ -81,6 +82,39 @@ export function CasinoTrainer() {
   const [stats, setStats] = useState<Stats>(NO_STATS);
   const [mistakes, setMistakes] = useState<Mistake[]>([]);
   const [showCount, setShowCount] = useState(false);
+  /** The session being played, kept so it can be saved once when it ends or is stopped. */
+  const liveRef = useRef<{ st: Stats; errs: Mistake[]; saved: boolean } | null>(null);
+  const settingsRef = useRef({ s, rules });
+  useEffect(() => {
+    settingsRef.current = { s, rules };
+  });
+
+  const saveLive = useCallback((complete: boolean) => {
+    const live = liveRef.current;
+    if (!live || live.saved || live.st.hands === 0) return;
+    live.saved = true;
+    const { s: cfg, rules: r } = settingsRef.current;
+    const { st, errs } = live;
+    void saveSession(
+      "table",
+      {
+        rules: rulesLabel(r),
+        level: cfg.level,
+        hands: st.hands,
+        plays: st.plays,
+        playsOk: st.playsOk,
+        bets: st.bets,
+        betsOk: st.betsOk,
+        units: st.units,
+        ramp: cfg.ramp,
+        betting: cfg.betting,
+        silent: cfg.silent,
+        official: cfg.official,
+        complete,
+      },
+      { mistakes: errs.slice(0, 200) },
+    );
+  }, []);
 
   const stopRef = useRef(false);
   const speedRef = useRef(s.speed);
@@ -110,6 +144,7 @@ export function CasinoTrainer() {
     let handsPlayed = 0;
     const st: Stats = { ...NO_STATS };
     const errs: Mistake[] = [];
+    liveRef.current = { st, errs, saved: false };
 
     const render = () =>
       setView({ dealer: [...dealer], holeHidden, seats: seats.map((x) => ({ ...x, hands: x.hands.map((h) => ({ ...h, cards: [...h.cards] })) })) });
@@ -332,25 +367,8 @@ export function CasinoTrainer() {
     stopRef.current = false;
     setPhase("play");
     run()
-      .then(({ st, errs }) => {
-        if (s.official) {
-          const rec: SessionRecord = {
-            id: `${Date.now()}`,
-            date: new Date().toISOString(),
-            rules: rulesLabel(rules),
-            level: s.level,
-            hands: st.hands,
-            plays: st.plays,
-            playsOk: st.playsOk,
-            bets: st.bets,
-            betsOk: st.betsOk,
-            units: st.units,
-            ramp: s.ramp,
-            silent: s.silent,
-            mistakes: errs.slice(0, 200),
-          };
-          setSessions((all) => [rec, ...all]);
-        }
+      .then(() => {
+        saveLive(true);
         setPhase("results");
       })
       .catch((e) => {
@@ -359,14 +377,16 @@ export function CasinoTrainer() {
   };
   const stop = () => {
     stopRef.current = true;
+    saveLive(false);
     setPrompt(null);
     setPhase(stats.hands > 0 ? "results" : "setup");
   };
   useEffect(
     () => () => {
       stopRef.current = true;
+      saveLive(false);
     },
-    [],
+    [saveLive],
   );
 
   const onPlay = useCallback((a: Action) => prompt?.kind === "play" && prompt.resolve(a), [prompt]);
@@ -450,7 +470,7 @@ export function CasinoTrainer() {
             <button type="button" onClick={() => set({ official: false })} className={chip(!s.official)}>
               Practice
             </button>
-            <button type="button" onClick={() => set({ official: true })} className={chip(s.official)} title="Official sessions are saved to your history">
+            <button type="button" onClick={() => set({ official: true })} className={chip(s.official)} title="Official sessions are marked in your history">
               <BadgeCheck className="inline size-4" /> Official
             </button>
           </Row>
@@ -462,7 +482,7 @@ export function CasinoTrainer() {
             <Play className="size-4" /> Sit down
           </button>
         </div>
-        <SessionHistory sessions={sessions} onDelete={(id) => setSessions((all) => all.filter((x) => x.id !== id))} />
+        <SessionHistory kind="table" note="Every session is saved, including ones you stop early (marked *). Official ones have a badge." />
       </div>
     );
   }
@@ -676,11 +696,9 @@ function Results({
           {betting && <Big label="Bets right" value={pct(stats.betsOk, stats.bets)} tone={stats.bets && stats.betsOk / stats.bets >= 0.9 ? "good" : "bad"} />}
           <Big label="Units" value={signed(stats.units, stats.units % 1 ? 1 : 0)} tone={stats.units >= 0 ? "good" : "bad"} />
         </div>
-        {official && (
-          <div className="flex items-center justify-center gap-1 text-sm text-amber-200">
-            <BadgeCheck className="size-4" /> Saved to your session history
-          </div>
-        )}
+        <div className="flex items-center justify-center gap-1 text-sm text-white/50">
+          {official && <BadgeCheck className="size-4 text-amber-200" />} Saved to your session history
+        </div>
         <div className="flex justify-center gap-2">
           <button type="button" className="btn-primary" onClick={onAgain}>
             <RotateCcw className="size-4" /> Again
@@ -700,51 +718,6 @@ function Big({ label, value, tone }: { label: string; value: string; tone?: "goo
     <div>
       <div className={`font-mono text-4xl font-bold ${tone === "good" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : ""}`}>{value}</div>
       <div className="text-xs text-white/50">{label}</div>
-    </div>
-  );
-}
-
-function SessionHistory({ sessions, onDelete }: { sessions: SessionRecord[]; onDelete: (id: string) => void }) {
-  if (!sessions.length) return null;
-  return (
-    <div className="panel space-y-2">
-      <h2 className="flex items-center gap-2 font-semibold">
-        <History className="size-4" /> Official sessions
-      </h2>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="text-xs text-white/50">
-            <tr>
-              <th className="py-1">Date</th>
-              <th>Game</th>
-              <th>Chart</th>
-              <th className="text-right">Hands</th>
-              <th className="text-right">Plays</th>
-              <th className="text-right">Bets</th>
-              <th className="text-right">Units</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody className="font-mono">
-            {sessions.map((x) => (
-              <tr key={x.id} className="border-t border-white/5">
-                <td className="py-1.5">{new Date(x.date).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
-                <td className="text-xs text-white/60">{x.rules}</td>
-                <td>{LEVEL_LABEL[x.level]}</td>
-                <td className="text-right">{x.hands}</td>
-                <td className="text-right">{pct(x.playsOk, x.plays)}</td>
-                <td className="text-right">{pct(x.betsOk, x.bets)}</td>
-                <td className={`text-right ${x.units >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{signed(x.units, x.units % 1 ? 1 : 0)}</td>
-                <td className="text-right">
-                  <button type="button" onClick={() => onDelete(x.id)} title="Delete this session" className="text-white/30 hover:text-rose-300">
-                    <Trash2 className="size-4" />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }

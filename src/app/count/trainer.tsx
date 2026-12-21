@@ -7,7 +7,10 @@ import { Shoe } from "@/components/Shoe";
 import { type Card, buildShoe, hiLo, randomInt } from "@/lib/cards";
 import { signed } from "@/lib/deviations";
 import { DEALER, type TableEvent, autoRound } from "@/lib/table";
+import { SessionHistory } from "@/components/SessionHistory";
+import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
+import { rulesLabel } from "@/lib/rules";
 import { useRules } from "@/lib/useRules";
 
 interface TableState {
@@ -69,6 +72,36 @@ export function CountTrainer() {
   const nextAskAt = useRef(3);
   const rcRef = useRef(0);
   const holeRef = useRef<Card | null>(null);
+  // For the saved session: answers given, rounds dealt, start time, saved yet.
+  const runRef = useRef<{ quizzes: QuizResult[]; rounds: number; started: number; saved: boolean } | null>(null);
+  const cfgRef = useRef({ cfg, rules });
+  useEffect(() => {
+    cfgRef.current = { cfg, rules };
+  });
+
+  /** Saves the run to the history once, if at least one question was answered. */
+  const saveRun = useCallback(() => {
+    const run = runRef.current;
+    if (!run || run.saved || run.quizzes.length === 0) return;
+    run.saved = true;
+    const { cfg: c, rules: r } = cfgRef.current;
+    void saveSession(
+      "count",
+      {
+        rules: rulesLabel(r),
+        asked: run.quizzes.length,
+        rcOk: run.quizzes.filter((q) => q.rcOk).length,
+        decksOk: run.quizzes.filter((q) => q.decksOk).length,
+        rounds: run.rounds,
+        speedMs: c.speed,
+        precision: c.precision,
+        players: c.seatsN,
+        seconds: Math.round((Date.now() - run.started) / 1000),
+      },
+      { quizzes: run.quizzes },
+    );
+  }, []);
+  useEffect(() => saveRun, [saveRun]);
 
   const pickNextAsk = useCallback(() => {
     nextAskAt.current = askEvery === 0 ? 1 + randomInt(5) : askEvery;
@@ -90,6 +123,7 @@ export function CountTrainer() {
     evIdx.current = 0;
     setTable({ seats: Array.from({ length: seatsN }, () => []), dealer: [], holeHidden: true });
     setStats({ asked: 0, rc: 0, decks: 0 });
+    runRef.current = { quizzes: [], rounds: 0, started: Date.now(), saved: false };
     setQuiz(null);
     setResult(null);
     setPaused(false);
@@ -125,6 +159,7 @@ export function CountTrainer() {
       }
       const { events, used } = autoRound(shoeRef.current, posRef.current, seatsN, rules);
       posRef.current += used;
+      if (runRef.current) runRef.current.rounds++;
       eventsRef.current = events;
       evIdx.current = 0;
       holeRef.current = null;
@@ -159,7 +194,9 @@ export function CountTrainer() {
     const decksActual = quiz.decksLeft;
     const rcOk = rcAnswer === quiz.rc;
     const decksOk = Math.abs(decksInput - decksActual) <= precision / 2 + 1e-9;
-    setResult({ rcOk, decksOk, rc: quiz.rc, rcAnswer, decksAnswer: decksInput, decksActual });
+    const res = { rcOk, decksOk, rc: quiz.rc, rcAnswer, decksAnswer: decksInput, decksActual };
+    setResult(res);
+    runRef.current?.quizzes.push(res);
     setStats((s) => ({ asked: s.asked + 1, rc: s.rc + (rcOk ? 1 : 0), decks: s.decks + (decksOk ? 1 : 0) }));
   };
 
@@ -232,6 +269,7 @@ export function CountTrainer() {
         <button type="button" className="btn-primary" onClick={start}>
           <Play className="size-4" /> Start
         </button>
+        <SessionHistory kind="count" note="Saved when you stop or leave the page, if you answered at least one question." />
       </div>
     );
   }
@@ -244,7 +282,15 @@ export function CountTrainer() {
         <button type="button" className="btn-ghost" onClick={() => setPaused((p) => !p)} title={paused ? "Resume" : "Pause"}>
           {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
         </button>
-        <button type="button" className="btn-ghost" onClick={() => setRunning(false)} title="Stop">
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => {
+            saveRun();
+            setRunning(false);
+          }}
+          title="Stop"
+        >
           <Square className="size-4" />
         </button>
         <button type="button" className={`btn-ghost ${marks ? "ring-2 ring-emerald-500" : ""}`} onClick={() => setMarks((m) => !m)} title="Deck ruler on the shoe">
