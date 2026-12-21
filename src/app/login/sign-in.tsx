@@ -3,7 +3,7 @@
 import { Loader2, Spade } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { useAuth } from "@/lib/auth";
+import { DENIED_KEY, useAuth } from "@/lib/auth";
 import { safeNext, supabase } from "@/lib/supabase";
 
 function nextParam() {
@@ -23,7 +23,7 @@ export function GoogleIcon({ className }: { className?: string }) {
 
 export function SignIn() {
   const router = useRouter();
-  const { status } = useAuth();
+  const { status, denied } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,6 +34,7 @@ export function SignIn() {
   const google = async () => {
     setBusy(true);
     setError(null);
+    sessionStorage.removeItem(DENIED_KEY);
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextParam())}`;
     const { error } = await supabase().auth.signInWithOAuth({ provider: "google", options: { redirectTo } });
     if (error) {
@@ -58,6 +59,7 @@ export function SignIn() {
         {busy ? <Loader2 className="size-5 animate-spin" /> : <GoogleIcon className="size-5" />}
         Continue with Google
       </button>
+      {denied && !error && <p className="text-sm text-rose-300">This Google account isn&apos;t invited yet. Ask the admin to add your email.</p>}
       {error && <p className="text-sm text-rose-300">{error}</p>}
     </div>
   );

@@ -59,8 +59,6 @@ interface Play {
   step: "insurance" | "play";
 }
 
-const AUTO_NEXT_MS = 450;
-
 function countText(rc: number, decks: number, view: CountView) {
   return view === "tc" ? `TC ${signed(rc / decks, 1)}` : `RC ${signed(rc)} · ${decks} decks`;
 }
@@ -100,7 +98,6 @@ export function Drill({
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [pending, setPending] = useState<{ d: Decision; apply: () => void } | null>(null);
   const [retry, setRetry] = useState<Question[] | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reported = useRef(false);
 
   const total = retry ? retry.length : count;
@@ -147,8 +144,8 @@ export function Drill({
         let next = p.active + 1;
         while (next < p.hands.length && handOver(p.hands[next])) next++;
         if (next >= p.hands.length) {
-          setPlay(p);
-          timer.current = setTimeout(nextQuestion, 700);
+          // Hand finished: straight to the next one, no pause.
+          nextQuestion();
           return;
         }
         p.active = next;
@@ -158,15 +155,11 @@ export function Drill({
     [play, nextQuestion],
   );
 
+  /** Logs a decision. A right one is played at once; a wrong one waits on the correction screen. */
   const record = (d: Decision, then: () => void) => {
     setDecisions((ds) => [...ds, d]);
-    setPending({ d, apply: then });
-    if (d.ok) {
-      timer.current = setTimeout(() => {
-        setPending(null);
-        then();
-      }, AUTO_NEXT_MS);
-    }
+    if (d.ok) then();
+    else setPending({ d, apply: then });
   };
 
   const allowed = logic.allowed(hand.cards, { afterSplit: hand.fromSplit, splitsLeft: play.hands.length < 4 });
@@ -220,10 +213,6 @@ export function Drill({
     return () => window.removeEventListener("keydown", onKey);
   }, [next]);
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-
   useEffect(() => {
     if (!finished || reported.current) return;
     reported.current = true;
@@ -237,7 +226,6 @@ export function Drill({
   }, [finished, total, decisions, retry, onFinish]);
 
   const restart = (list: Question[] | null) => {
-    if (timer.current) clearTimeout(timer.current);
     reported.current = false;
     setRetry(list);
     setPlay(newPlay(list ? list[0] : makeQuestion()));
@@ -338,7 +326,7 @@ export function Drill({
         <ActionButtons
           onPick={onPlay}
           enabled={{ H: true, S: true, D: allowed.double, P: allowed.split, R: allowed.surrender }}
-          correct={pending && !pending.d.ok ? (pending.d.correct as Action) : pending?.d.ok ? (pending.d.picked as Action) : null}
+          correct={pending ? (pending.d.correct as Action) : null}
           picked={pending ? (pending.d.picked as Action) : null}
           disabled={!!pending || !handActive}
         />

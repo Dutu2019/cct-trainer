@@ -78,6 +78,58 @@ select id, email,
 from auth.users
 on conflict (id) do nothing;
 
+-- Invite list: only these emails can sign up or use the app (lowercase).
+-- Add someone:    insert into public.allowed_emails (email) values ('friend@gmail.com');
+-- Remove someone: delete from public.allowed_emails where email = 'friend@gmail.com';
+create table if not exists public.allowed_emails (
+  email text primary key,
+  added_at timestamptz not null default now()
+);
+alter table public.allowed_emails enable row level security;
+
+-- Admins are always on the list.
+insert into public.allowed_emails (email)
+select lower(u.email) from auth.users u join public.profiles p on p.id = u.id
+where p.is_admin and u.email is not null
+on conflict do nothing;
+
+-- Block sign-up for emails that are not on the list.
+create or replace function public.check_allowed_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (select 1 from public.allowed_emails where email = lower(new.email)) then
+    raise exception 'This email is not invited to the trainer.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists check_allowed_email on auth.users;
+create trigger check_allowed_email
+  before insert on auth.users
+  for each row execute function public.check_allowed_email();
+
+-- True when the signed-in user is on the list (or an admin). Checked by the
+-- app at sign-in and by the policies below, so removing an email from the
+-- list also cuts off an account that already exists.
+create or replace function public.is_allowed()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from auth.users u
+    join public.allowed_emails a on a.email = lower(u.email)
+    where u.id = auth.uid()
+  ) or coalesce((select is_admin from public.profiles where id = auth.uid()), false);
+$$;
+
 -- Row level security: users see and change only their own rows; admins can read everything.
 alter table public.profiles enable row level security;
 alter table public.settings enable row level security;
@@ -92,18 +144,18 @@ create policy "profiles: read own or admin" on public.profiles
 drop policy if exists "settings: own rows" on public.settings;
 create policy "settings: own rows" on public.settings
   for all to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
+  using (user_id = (select auth.uid()) and (select public.is_allowed()))
+  with check (user_id = (select auth.uid()) and (select public.is_allowed()));
 
 drop policy if exists "sessions: read own or admin" on public.sessions;
 create policy "sessions: read own or admin" on public.sessions
   for select to authenticated
-  using (user_id = (select auth.uid()) or (select public.is_admin()));
+  using ((user_id = (select auth.uid()) and (select public.is_allowed())) or (select public.is_admin()));
 
 drop policy if exists "sessions: insert own" on public.sessions;
 create policy "sessions: insert own" on public.sessions
   for insert to authenticated
-  with check (user_id = (select auth.uid()));
+  with check (user_id = (select auth.uid()) and (select public.is_allowed()));
 
 drop policy if exists "sessions: delete own" on public.sessions;
 create policy "sessions: delete own" on public.sessions
@@ -123,6 +175,7 @@ grant select, insert, update, delete on public.settings to authenticated;
 grant select, insert, delete on public.sessions to authenticated;
 grant select on public.session_stats to authenticated;
 grant execute on function public.is_admin() to authenticated;
+grant execute on function public.is_allowed() to authenticated;
 
 -- To make someone an admin (after they have signed in once):
 --   update public.profiles set is_admin = true where email = 'you@example.com';
