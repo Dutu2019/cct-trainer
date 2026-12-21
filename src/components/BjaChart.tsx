@@ -131,6 +131,7 @@ const LEGENDS: Record<ChartCell["kind"], [CellCode, string][]> = {
 export function BjaChart({
   rules,
   overlay,
+  tint,
   onCell,
   ring,
   insurance,
@@ -138,6 +139,8 @@ export function BjaChart({
 }: {
   rules: Rules;
   overlay?: (c: ChartCell) => ReactNode | null;
+  /** Replaces a cell's color code (e.g. with the deviation play's color). */
+  tint?: (c: ChartCell) => CellCode | null;
   onCell?: (c: ChartCell) => void;
   ring?: (c: ChartCell) => string | null;
   /** Content of the insurance bar. */
@@ -183,10 +186,11 @@ export function BjaChart({
                       const o = overlay?.(c);
                       const rg = ring?.(c);
                       const inner = o ?? c.code;
+                      const bg = codeColor(tint?.(c) ?? c.code);
                       return (
-                        <td key={c.key} className="h-7 border border-zinc-400 p-0 text-xs font-medium" style={{ background: codeColor(c.code) }}>
+                        <td key={c.key} className="h-7 border border-zinc-400 p-0 text-xs font-medium" style={{ background: bg }}>
                           {onCell ? (
-                            <button type="button" onClick={() => onCell(c)} className={`flex h-7 w-full items-center justify-center hover:brightness-90 ${rg ?? ""}`} style={{ background: codeColor(c.code) }}>
+                            <button type="button" onClick={() => onCell(c)} className={`flex h-7 w-full items-center justify-center hover:brightness-90 ${rg ?? ""}`} style={{ background: bg }}>
                               {inner}
                             </button>
                           ) : (

@@ -3,7 +3,7 @@
 import { BookOpen, Check, Eraser, PencilLine, RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ActionIcon } from "@/components/ActionButtons";
-import { BJA, BjaChart, type ChartCell, cellKey } from "@/components/BjaChart";
+import { BJA, BjaChart, type CellCode, type ChartCell, cellKey } from "@/components/BjaChart";
 import { upLabel } from "@/lib/cards";
 import {
   type Dir,
@@ -33,10 +33,26 @@ const same = (a?: Entry, b?: Entry) => !!a && !!b && a.action === b.action && a.
 
 function Index({ e, small = false }: { e: Entry; small?: boolean }) {
   return (
-    <span className={`font-bold ${small ? "text-[10px]" : "text-xs"}`} style={{ color: BJA.red }}>
+    <span className={`rounded bg-white px-1 font-bold shadow-sm ${small ? "text-[10px]" : "text-xs"}`} style={{ color: BJA.red }}>
       {indexLabel(e.index, e.dir)}
     </span>
   );
+}
+
+/** Chart color code for the play a deviation switches to. */
+function tintFor(kind: string, e: Entry): CellCode {
+  switch (e.action) {
+    case "S":
+      return "S";
+    case "D":
+      return kind === "soft" ? "Ds" : "D";
+    case "P":
+      return "Y";
+    case "R":
+      return e.dir === "+" ? "SUR" : "";
+    default:
+      return "H";
+  }
 }
 
 function targetLabel(t: Target) {
@@ -143,6 +159,11 @@ export function ChartsTrainer() {
     );
   };
 
+  const tint = (c: ChartCell) => {
+    const e = mode === "learn" ? truth[c.key] : answers[c.key];
+    return e ? tintFor(c.kind, e) : null;
+  };
+
   const ring = (c: { key: string }) => {
     if (mode !== "fill") return null;
     if (editing?.key === c.key) return "outline-3 -outline-offset-3 outline-black";
@@ -196,7 +217,7 @@ export function ChartsTrainer() {
         <span className="ml-auto font-mono text-xs text-white/40">{rules.h17 ? "H17" : "S17"} chart</span>
       </div>
 
-      <BjaChart rules={rules} overlay={overlay} ring={ring} onCell={mode === "fill" ? open : undefined} insurance={insBar} />
+      <BjaChart rules={rules} overlay={overlay} tint={tint} ring={ring} onCell={mode === "fill" ? open : undefined} insurance={insBar} />
 
       <div className="panel grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
         {[
