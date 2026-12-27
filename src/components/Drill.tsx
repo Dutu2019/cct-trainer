@@ -31,7 +31,13 @@ export interface DrillResult {
   decisions: number;
   correct: number;
   retry: boolean;
-  missed: { player: Card[]; up: Card; picked: string; correct: string; count?: string }[];
+  missed: {
+    player: Card[];
+    up: Card;
+    picked: string;
+    correct: string;
+    count?: string;
+  }[];
 }
 
 export interface Rules4Drill {
@@ -276,7 +282,15 @@ export function Drill({
       decisions: decisions.length,
       correct: decisions.filter((d) => d.ok).length,
       retry: retry !== null,
-      missed: decisions.filter((d) => !d.ok).map((d) => ({ player: d.player, up: d.up, picked: d.picked, correct: d.correct, count: d.count })),
+      missed: decisions
+        .filter((d) => !d.ok)
+        .map((d) => ({
+          player: d.player,
+          up: d.up,
+          picked: d.picked,
+          correct: d.correct,
+          count: d.count,
+        })),
     });
   }, [finished, total, decisions, retry, onFinish]);
 
@@ -387,12 +401,23 @@ export function Drill({
         </span>
       </div>
 
-      <div className="felt flex min-h-96 flex-col items-center justify-center gap-4 rounded-[2rem] p-4 sm:gap-6 sm:p-6">
-        {counting && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">{countText(play.rc, decks, view ?? "tc")}</div>}
+      <div className="felt flex min-h-96 flex-col items-center justify-center gap-4 rounded-4xl p-4 sm:gap-6 sm:p-6">
+        {counting && (
+          <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">
+            {countText(play.rc, decks, view ?? "tc")}
+          </div>
+        )}
         <PlayingCard card={play.q.up} size="lg" />
-        <div className={isSplit ? "grid grid-cols-2 gap-2 sm:gap-4" : "flex justify-center"}>
+        <div
+          className={
+            isSplit ? "grid grid-cols-2 gap-2 sm:gap-4" : "flex justify-center"
+          }
+        >
           {play.hands.map((h, i) => (
-            <div key={i} className={`flex justify-center rounded-xl p-1 ${isSplit && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
+            <div
+              key={i}
+              className={`flex justify-center rounded-xl p-1 ${isSplit && i === play.active ? "ring-2 ring-amber-300" : ""}`}
+            >
               <CardRow cards={h.cards} size={isSplit ? "split" : "lg"} />
             </div>
           ))}
@@ -422,7 +447,13 @@ export function Drill({
       ) : (
         <ActionButtons
           onPick={onPlay}
-          enabled={{ H: true, S: true, D: allowed.double, P: allowed.split, R: allowed.surrender }}
+          enabled={{
+            H: true,
+            S: true,
+            D: allowed.double,
+            P: allowed.split,
+            R: allowed.surrender,
+          }}
           correct={pending ? (pending.d.correct as Action) : null}
           picked={pending ? (pending.d.picked as Action) : null}
           disabled={!!pending || !handActive}

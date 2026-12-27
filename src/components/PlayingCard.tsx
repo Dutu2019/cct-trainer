@@ -36,7 +36,7 @@ export function PlayingCard({
   const Svg = card ? deck[componentName(card)] : deck.B2;
   return (
     <div
-      className={`${SIZES[size]} aspect-[5/7] shrink-0 drop-shadow-md ${className}`}
+      className={`${SIZES[size]} aspect-5/7 shrink-0 drop-shadow-md ${className}`}
       aria-label={card ? `${card.rank}${card.suit}` : "face-down card"}
     >
       <Svg style={{ width: "100%", height: "100%" }} />
