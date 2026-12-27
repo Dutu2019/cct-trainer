@@ -1,6 +1,12 @@
 "use client";
 
-import { ArrowRight, RotateCcw, Settings2, ShieldCheck, ShieldX } from "lucide-react";
+import {
+  ArrowRight,
+  RotateCcw,
+  Settings2,
+  ShieldCheck,
+  ShieldX,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Card, cardValue, handInfo, hiLo, randomCard } from "@/lib/cards";
 import { signed } from "@/lib/deviations";
@@ -21,8 +27,16 @@ export type CountView = "tc" | "rc";
 
 export interface Rules4Drill {
   /** The right play, given the hand, the allowed plays and the true count (if counting). */
-  answer: (cards: Card[], up: number, allowed: Allowed, tc: number) => { action: Action; why?: string };
-  allowed: (cards: Card[], ctx: { afterSplit: boolean; splitsLeft: boolean }) => Allowed;
+  answer: (
+    cards: Card[],
+    up: number,
+    allowed: Allowed,
+    tc: number,
+  ) => { action: Action; why?: string };
+  allowed: (
+    cards: Card[],
+    ctx: { afterSplit: boolean; splitsLeft: boolean },
+  ) => Allowed;
   insurance?: (tc: number) => boolean;
 }
 
@@ -53,15 +67,24 @@ interface Play {
 const AUTO_NEXT_MS = 450;
 
 function countText(rc: number, decks: number, view: CountView) {
-  return view === "tc" ? `TC ${signed(rc / decks, 1)}` : `RC ${signed(rc)} · ${decks} decks`;
+  return view === "tc"
+    ? `TC ${signed(rc / decks, 1)}`
+    : `RC ${signed(rc)} · ${decks} decks`;
 }
 
 function newPlay(q: Question): Play {
-  return { q, hands: [{ cards: q.player, fromSplit: false }], active: 0, rc: q.rc ?? 0, step: q.askInsurance ? "insurance" : "play" };
+  return {
+    q,
+    hands: [{ cards: q.player, fromSplit: false }],
+    active: 0,
+    rc: q.rc ?? 0,
+    step: q.askInsurance ? "insurance" : "play",
+  };
 }
 
 function handOver(h: HandState) {
-  if (h.fromSplit && h.cards[0].rank === "A" && h.cards.length >= 2) return true;
+  if (h.fromSplit && h.cards[0].rank === "A" && h.cards.length >= 2)
+    return true;
   return handInfo(h.cards).total >= 21;
 }
 
@@ -86,7 +109,10 @@ export function Drill({
   const [play, setPlay] = useState<Play>(() => newPlay(makeQuestion()));
   const [handsDone, setHandsDone] = useState(0);
   const [decisions, setDecisions] = useState<Decision[]>([]);
-  const [pending, setPending] = useState<{ d: Decision; apply: () => void } | null>(null);
+  const [pending, setPending] = useState<{
+    d: Decision;
+    apply: () => void;
+  } | null>(null);
   const [retry, setRetry] = useState<Question[] | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -107,7 +133,10 @@ export function Drill({
   /** Applies a play to the current hand and moves on. */
   const apply = useCallback(
     (a: Action) => {
-      const p: Play = { ...play, hands: play.hands.map((h) => ({ ...h, cards: [...h.cards] })) };
+      const p: Play = {
+        ...play,
+        hands: play.hands.map((h) => ({ ...h, cards: [...h.cards] })),
+      };
       const h = p.hands[p.active];
       const draw = () => {
         const c = randomCard();
@@ -156,7 +185,10 @@ export function Drill({
     }
   };
 
-  const allowed = logic.allowed(hand.cards, { afterSplit: hand.fromSplit, splitsLeft: play.hands.length < 4 });
+  const allowed = logic.allowed(hand.cards, {
+    afterSplit: hand.fromSplit,
+    splitsLeft: play.hands.length < 4,
+  });
   const handActive = !handOver(hand) && play.step === "play";
 
   const onPlay = useCallback(
@@ -164,11 +196,33 @@ export function Drill({
       if (pending || !handActive) return;
       const right = logic.answer(hand.cards, up, allowed, tc);
       record(
-        { q: play.q, player: [...hand.cards], up: play.q.up, picked: a, correct: right.action, ok: a === right.action, why: right.why, count: counting ? countText(play.rc, decks, view ?? "tc") : undefined },
+        {
+          q: play.q,
+          player: [...hand.cards],
+          up: play.q.up,
+          picked: a,
+          correct: right.action,
+          ok: a === right.action,
+          why: right.why,
+          count: counting ? countText(play.rc, decks, view ?? "tc") : undefined,
+        },
         () => apply(right.action),
       );
     },
-    [pending, handActive, hand, up, allowed, tc, apply, play, counting, decks, view, logic],
+    [
+      pending,
+      handActive,
+      hand,
+      up,
+      allowed,
+      tc,
+      apply,
+      play,
+      counting,
+      decks,
+      view,
+      logic,
+    ],
   );
 
   const onInsurance = (take: boolean) => {
@@ -207,9 +261,12 @@ export function Drill({
     return () => window.removeEventListener("keydown", onKey);
   }, [next]);
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
 
   const restart = (list: Question[] | null) => {
     if (timer.current) clearTimeout(timer.current);
@@ -223,16 +280,27 @@ export function Drill({
   if (finished) {
     const right = decisions.filter((d) => d.ok).length;
     const missed = decisions.filter((d) => !d.ok);
-    const pct = decisions.length ? Math.round((right / decisions.length) * 100) : 100;
+    const pct = decisions.length
+      ? Math.round((right / decisions.length) * 100)
+      : 100;
     return (
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="panel flex flex-col items-center gap-2 py-8">
-          <div className={`text-6xl font-bold ${pct >= 90 ? "text-emerald-400" : pct >= 70 ? "text-amber-300" : "text-rose-400"}`}>{pct}%</div>
+          <div
+            className={`text-6xl font-bold ${pct >= 90 ? "text-emerald-400" : pct >= 70 ? "text-amber-300" : "text-rose-400"}`}
+          >
+            {pct}%
+          </div>
           <div className="text-white/60">
             {right} of {decisions.length} decisions over {total} hands
           </div>
           <div className="mt-3 flex gap-2">
-            <button type="button" className="btn-primary" onClick={() => restart(null)} title="New drill">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => restart(null)}
+              title="New drill"
+            >
               <RotateCcw className="size-4" /> Again
             </button>
             {missed.length > 0 && (
@@ -245,7 +313,12 @@ export function Drill({
                 <RotateCcw className="size-4" /> Missed
               </button>
             )}
-            <button type="button" className="btn-ghost" onClick={onExit} title="Settings">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={onExit}
+              title="Settings"
+            >
               <Settings2 className="size-4" />
             </button>
           </div>
@@ -253,8 +326,15 @@ export function Drill({
         {missed.length > 0 && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {missed.map((m, i) => (
-              <div key={i} className="felt flex flex-col items-center gap-3 rounded-2xl p-4">
-                {m.count && <div className="rounded-lg bg-black/40 px-3 py-1 font-mono text-sm">{m.count}</div>}
+              <div
+                key={i}
+                className="felt flex flex-col items-center gap-3 rounded-2xl p-4"
+              >
+                {m.count && (
+                  <div className="rounded-lg bg-black/40 px-3 py-1 font-mono text-sm">
+                    {m.count}
+                  </div>
+                )}
                 <PlayingCard card={m.up} size="md" />
                 <CardRow cards={m.player} size="md" />
                 <div className="flex items-center gap-2">
@@ -262,7 +342,11 @@ export function Drill({
                   <ArrowRight className="size-4 text-white/40" />
                   <Badge a={m.correct} tone="good" />
                 </div>
-                {m.why && <div className="text-center text-xs text-white/60">{m.why}</div>}
+                {m.why && (
+                  <div className="text-center text-xs text-white/60">
+                    {m.why}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -275,21 +359,35 @@ export function Drill({
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex items-center gap-3 text-sm text-white/60">
         <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${(handsDone / total) * 100}%` }} />
+          <div
+            className="h-full bg-emerald-500 transition-all"
+            style={{ width: `${(handsDone / total) * 100}%` }}
+          />
         </div>
         <span className="font-mono">
           {handsDone + 1}/{total}
         </span>
-        <span className="font-mono text-emerald-300">{decisions.filter((d) => d.ok).length}</span>
-        <span className="font-mono text-rose-300">{decisions.filter((d) => !d.ok).length}</span>
+        <span className="font-mono text-emerald-300">
+          {decisions.filter((d) => d.ok).length}
+        </span>
+        <span className="font-mono text-rose-300">
+          {decisions.filter((d) => !d.ok).length}
+        </span>
       </div>
 
-      <div className="felt flex min-h-96 flex-col items-center justify-center gap-6 rounded-[2rem] p-6">
-        {counting && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">{countText(play.rc, decks, view ?? "tc")}</div>}
+      <div className="felt flex min-h-96 flex-col items-center justify-center gap-6 rounded-4xl p-6">
+        {counting && (
+          <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">
+            {countText(play.rc, decks, view ?? "tc")}
+          </div>
+        )}
         <PlayingCard card={play.q.up} size="lg" />
         <div className="flex flex-wrap justify-center gap-6">
           {play.hands.map((h, i) => (
-            <div key={i} className={`rounded-xl p-1 ${play.hands.length > 1 && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
+            <div
+              key={i}
+              className={`rounded-xl p-1 ${play.hands.length > 1 && i === play.active ? "ring-2 ring-amber-300" : ""}`}
+            >
               <CardRow cards={h.cards} size="lg" />
             </div>
           ))}
@@ -305,14 +403,34 @@ export function Drill({
 
       {play.step === "insurance" ? (
         <div className="flex justify-center gap-3">
-          <InsButton take onClick={() => onInsurance(true)} highlight={pending?.d.correct === "I"} />
-          <InsButton take={false} onClick={() => onInsurance(false)} highlight={pending?.d.correct === "NI"} />
+          <InsButton
+            take
+            onClick={() => onInsurance(true)}
+            highlight={pending?.d.correct === "I"}
+          />
+          <InsButton
+            take={false}
+            onClick={() => onInsurance(false)}
+            highlight={pending?.d.correct === "NI"}
+          />
         </div>
       ) : (
         <ActionButtons
           onPick={onPlay}
-          enabled={{ H: true, S: true, D: allowed.double, P: allowed.split, R: allowed.surrender }}
-          correct={pending && !pending.d.ok ? (pending.d.correct as Action) : pending?.d.ok ? (pending.d.picked as Action) : null}
+          enabled={{
+            H: true,
+            S: true,
+            D: allowed.double,
+            P: allowed.split,
+            R: allowed.surrender,
+          }}
+          correct={
+            pending && !pending.d.ok
+              ? (pending.d.correct as Action)
+              : pending?.d.ok
+                ? (pending.d.picked as Action)
+                : null
+          }
           picked={pending ? (pending.d.picked as Action) : null}
           disabled={!!pending || !handActive}
         />
@@ -320,8 +438,15 @@ export function Drill({
 
       {pending && !pending.d.ok && (
         <div className="flex flex-col items-center gap-2">
-          {pending.d.why && <div className="text-sm text-white/60">{pending.d.why}</div>}
-          <button type="button" className="btn-primary" onClick={next} title="Next (Enter)">
+          {pending.d.why && (
+            <div className="text-sm text-white/60">{pending.d.why}</div>
+          )}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={next}
+            title="Next (Enter)"
+          >
             <ArrowRight className="size-5" />
           </button>
         </div>
@@ -330,7 +455,15 @@ export function Drill({
   );
 }
 
-function InsButton({ take, onClick, highlight }: { take: boolean; onClick: () => void; highlight?: boolean }) {
+function InsButton({
+  take,
+  onClick,
+  highlight,
+}: {
+  take: boolean;
+  onClick: () => void;
+  highlight?: boolean;
+}) {
   const Icon = take ? ShieldCheck : ShieldX;
   return (
     <button
@@ -340,7 +473,9 @@ function InsButton({ take, onClick, highlight }: { take: boolean; onClick: () =>
       className={`flex size-20 flex-col items-center justify-center gap-1 rounded-2xl border-2 ${highlight ? "border-emerald-300 bg-emerald-600" : "border-white/15 bg-white/10 hover:bg-white/20"}`}
     >
       <Icon className="size-8" />
-      <span className="text-[10px] font-semibold tracking-wider uppercase opacity-70">{take ? "Insure" : "No"}</span>
+      <span className="text-[10px] font-semibold tracking-wider uppercase opacity-70">
+        {take ? "Insure" : "No"}
+      </span>
     </button>
   );
 }
@@ -350,13 +485,17 @@ function Badge({ a, tone }: { a: Action | "I" | "NI"; tone: "good" | "bad" }) {
   if (a === "I" || a === "NI") {
     const Icon = a === "I" ? ShieldCheck : ShieldX;
     return (
-      <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}>
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}
+      >
         <Icon className="size-4" /> {a === "I" ? "Insure" : "No insurance"}
       </span>
     );
   }
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm font-semibold ${cls}`}
+    >
       <ActionIcon action={a} /> {ACTION_NAMES[a]}
     </span>
   );

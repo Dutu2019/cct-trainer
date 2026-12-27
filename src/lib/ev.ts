@@ -28,7 +28,14 @@ export interface Betting {
 export const RAMP_LABELS = ["≤0", "+1", "+2", "+3", "+4", "+5", "≥+6"];
 
 export function baseEdge(g: Game): number {
-  const deckAdj: Record<number, number> = { 1: 0.48, 2: 0.19, 4: 0.06, 5: 0.03, 6: 0, 8: -0.02 };
+  const deckAdj: Record<number, number> = {
+    1: 0.48,
+    2: 0.19,
+    4: 0.06,
+    5: 0.03,
+    6: 0,
+    8: -0.02,
+  };
   let e = -0.4; // 6 decks, S17, DAS, no surrender, resplit to 4, no RSA, 3:2
   e += deckAdj[g.decks] ?? 0;
   if (g.h17) e -= 0.2;
@@ -45,7 +52,12 @@ export const EDGE_PER_TC = 0.005;
 export const VARIANCE_PER_HAND = 1.32;
 
 /** Cards used by one simulated round of `seats` hands plus the dealer, played roughly by basic strategy. */
-function playRound(shoe: Int8Array, pos: number, seats: number, h17: boolean): number {
+function playRound(
+  shoe: Int8Array,
+  pos: number,
+  seats: number,
+  h17: boolean,
+): number {
   let p = pos;
   const up = shoe[p + seats];
   const dealHand = () => {
@@ -59,7 +71,15 @@ function playRound(shoe: Int8Array, pos: number, seats: number, h17: boolean): n
         soft--;
       }
     };
-    return { add, get total() { return total; }, get soft() { return soft > 0; } };
+    return {
+      add,
+      get total() {
+        return total;
+      },
+      get soft() {
+        return soft > 0;
+      },
+    };
   };
   const hands = Array.from({ length: seats }, () => dealHand());
   const dealer = dealHand();
@@ -72,14 +92,17 @@ function playRound(shoe: Int8Array, pos: number, seats: number, h17: boolean): n
     for (;;) {
       const t = h.total;
       if (t >= 21) break;
-      const stand = h.soft ? t >= 19 || (t === 18 && up <= 8) : t >= 17 || (t >= 13 && up <= 6) || (t === 12 && up >= 4 && up <= 6);
+      const stand = h.soft
+        ? t >= 19 || (t === 18 && up <= 8)
+        : t >= 17 || (t >= 13 && up <= 6) || (t === 12 && up >= 4 && up <= 6);
       if (stand) break;
       h.add(shoe[p++]);
     }
     if (h.total <= 21) live = true;
   }
   if (live) {
-    while (dealer.total < 17 || (h17 && dealer.total === 17 && dealer.soft)) dealer.add(shoe[p++]);
+    while (dealer.total < 17 || (h17 && dealer.total === 17 && dealer.soft))
+      dealer.add(shoe[p++]);
   }
   return p - pos;
 }
@@ -105,13 +128,15 @@ export interface EvResult {
   n0: number; // rounds to overcome one SD
 }
 
-export function simulate(g: Game, b: Betting, shoes = 3000): EvResult {
+export function simulate(g: Game, b: Betting, shoes = 300000): EvResult {
   const base = baseEdge(g);
   const n = g.decks * 52;
   const deck = new Int8Array(n);
   {
     let i = 0;
-    for (let d = 0; d < g.decks * 4; d++) for (let v = 2; v <= 11; v++) for (let k = 0; k < (v === 10 ? 4 : 1); k++) deck[i++] = v;
+    for (let d = 0; d < g.decks * 4; d++)
+      for (let v = 2; v <= 11; v++)
+        for (let k = 0; k < (v === 10 ? 4 : 1); k++) deck[i++] = v;
   }
   const tag = (v: number) => (v <= 6 ? 1 : v >= 10 ? -1 : 0);
   const seats = 1 + g.players;
@@ -144,7 +169,12 @@ export function simulate(g: Game, b: Betting, shoes = 3000): EvResult {
     .sort((x, y) => x - y)
     .map((tc) => {
       const c = counts.get(tc)!;
-      return { tc, freq: c / rounds, edge: base + EDGE_PER_TC * (sumTc.get(tc)! / c), units: unitsFor(tc) };
+      return {
+        tc,
+        freq: c / rounds,
+        edge: base + EDGE_PER_TC * (sumTc.get(tc)! / c),
+        units: unitsFor(tc),
+      };
     });
   let ev = 0;
   let varSum = 0;
@@ -158,7 +188,8 @@ export function simulate(g: Game, b: Betting, shoes = 3000): EvResult {
     if (k.units > 0) played += k.freq;
   }
   const sd = Math.sqrt(varSum);
-  const ror = ev <= 0 ? 1 : Math.min(1, Math.exp((-2 * ev * b.bankroll) / varSum));
+  const ror =
+    ev <= 0 ? 1 : Math.min(1, Math.exp((-2 * ev * b.bankroll) / varSum));
   return {
     base,
     buckets,
@@ -170,6 +201,6 @@ export function simulate(g: Game, b: Betting, shoes = 3000): EvResult {
     playedShare: played,
     advantage: betSum ? ev / betSum : 0,
     ror,
-    n0: ev > 0 ? varSum / (ev * ev) : Infinity,
+    n0: ev > 0 ? varSum / (ev * ev * b.roundsPerHour) : Infinity,
   };
 }
