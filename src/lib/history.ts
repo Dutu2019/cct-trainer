@@ -157,14 +157,5 @@ export function useHistory<K extends SessionKind>(kind: K, userId: string | unde
     };
   }, [kind, load]);
 
-  const remove = useCallback(
-    async (id: string) => {
-      const { error } = await supabase().from("sessions").delete().eq("id", id);
-      if (error) setError(error.message);
-      else setSessions((all) => all?.filter((s) => s.id !== id) ?? null);
-    },
-    [],
-  );
-
-  return { sessions, error, remove, reload: load };
+  return { sessions, error, reload: load };
 }

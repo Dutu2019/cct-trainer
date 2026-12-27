@@ -64,7 +64,7 @@ export function ActionButtons({
                 : isWrong
                   ? "border-rose-300 bg-rose-600"
                   : "border-white/15 bg-white/10 hover:bg-white/20"
-            } disabled:cursor-not-allowed disabled:opacity-30`}
+            } ${(disabled || !enabled[a]) && !isCorrect && !isWrong ? "cursor-not-allowed opacity-30" : ""}`}
           >
             <Icon className="size-7 sm:size-8" />
             <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">{a}</span>

@@ -10,7 +10,7 @@ import { type HandType, randomHand } from "@/lib/hands";
 import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
 import { rulesLabel } from "@/lib/rules";
-import { ACTION_NAMES, allowedFor, chartCode, resolveCode } from "@/lib/strategy";
+import { allowedFor, basicAnswer } from "@/lib/strategy";
 import { useRules } from "@/lib/useRules";
 
 const COUNTS = [10, 20, 30, 50];
@@ -29,11 +29,7 @@ export function BasicStrategyTrainer() {
   const makeQuestion = useCallback((): Question => ({ player: randomHand(s.types), up: randomCard() }), [s.types]);
   const logic = useMemo<Rules4Drill>(
     () => ({
-      answer: (cards, up, allowed) => {
-        const code = chartCode(cards, up, rules, allowed.split);
-        const action = resolveCode(code, allowed);
-        return { action, why: code.length > 1 ? `Chart: ${code}, so ${ACTION_NAMES[action].toLowerCase()}` : undefined };
-      },
+      answer: (cards, up, allowed) => basicAnswer(cards, up, rules, allowed),
       allowed: (cards, ctx) => allowedFor(cards, rules, ctx),
     }),
     [rules],

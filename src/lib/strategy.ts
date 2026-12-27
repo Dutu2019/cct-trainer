@@ -130,3 +130,14 @@ export function basicAction(cards: Card[], up: number, r: Rules, allowed?: Allow
   const a = allowed ?? allowedFor(cards, r);
   return resolveCode(chartCode(cards, up, r, a.split), a);
 }
+
+/** The basic strategy play and an explanation when the chart code was conditional. */
+export function basicAnswer(cards: Card[], up: number, r: Rules, allowed?: Allowed): { action: Action; why?: string } {
+  const a = allowed ?? allowedFor(cards, r);
+  const code = chartCode(cards, up, r, a.split);
+  const action = resolveCode(code, a);
+  return {
+    action,
+    why: code.length > 1 ? `Chart: ${code}, so ${ACTION_NAMES[action].toLowerCase()}` : undefined,
+  };
+}

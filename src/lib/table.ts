@@ -3,7 +3,7 @@ import type { Rules } from "./rules";
 import { basicAction } from "./strategy";
 
 export type TableEvent =
-  | { type: "deal"; seat: number; card: Card; hidden?: boolean }
+  | { type: "deal"; seat: number; card: Card; hidden?: boolean; hand?: number }
   | { type: "reveal" };
 
 /** Seat -1 is the dealer. */
