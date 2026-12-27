@@ -3,10 +3,13 @@
 import { Grid3x3, Play } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { BjaChart } from "@/components/BjaChart";
-import { Drill, type Question, type Rules4Drill } from "@/components/Drill";
+import { Drill, type DrillResult, type Question, type Rules4Drill } from "@/components/Drill";
+import { SessionHistory } from "@/components/SessionHistory";
 import { randomCard } from "@/lib/cards";
 import { type HandType, randomHand } from "@/lib/hands";
+import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
+import { rulesLabel } from "@/lib/rules";
 import { ACTION_NAMES, allowedFor, chartCode, resolveCode } from "@/lib/strategy";
 import { useRules } from "@/lib/useRules";
 
@@ -36,7 +39,26 @@ export function BasicStrategyTrainer() {
     [rules],
   );
 
-  if (running) return <Drill count={s.count} makeQuestion={makeQuestion} logic={logic} onExit={() => setRunning(false)} />;
+  const onFinish = useCallback(
+    (r: DrillResult) =>
+      void saveSession(
+        "basic",
+        {
+          rules: rulesLabel(rules),
+          hands: r.hands,
+          decisions: r.decisions,
+          correct: r.correct,
+          missed: r.decisions - r.correct,
+          pct: r.decisions ? r.correct / r.decisions : 1,
+          retry: r.retry,
+          types: s.types,
+        },
+        { missed: r.missed },
+      ),
+    [rules, s.types],
+  );
+
+  if (running) return <Drill count={s.count} makeQuestion={makeQuestion} logic={logic} onExit={() => setRunning(false)} onFinish={onFinish} />;
 
   const chip = (on: boolean) => `chip ${on ? "bg-emerald-600" : "bg-white/10 text-white/60"}`;
   return (
@@ -78,6 +100,7 @@ export function BasicStrategyTrainer() {
         <p className="text-xs text-white/40">Keys: H hit, S stand, D double, P split, R surrender, Enter next.</p>
       </div>
       {s.chart && <BjaChart rules={rules} />}
+      <SessionHistory kind="basic" />
     </div>
   );
 }

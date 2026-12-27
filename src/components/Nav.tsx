@@ -4,7 +4,9 @@ import { ChevronDown, Spade, Target } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth";
 import { SECTIONS } from "@/lib/sections";
+import { AccountMenu } from "./AccountMenu";
 import { RulesPanel } from "./RulesPanel";
 
 const linkCls = (active: boolean) =>
@@ -44,6 +46,7 @@ function DeviationsMenu({ path }: { path: string }) {
 
 export function Nav() {
   const path = usePathname();
+  const { status } = useAuth();
   const top = SECTIONS.filter((s) => !s.group);
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-zinc-950/80 backdrop-blur">
@@ -68,7 +71,8 @@ export function Nav() {
             </Link>
           ))}
         </nav>
-        <RulesPanel />
+        {status === "ready" && <RulesPanel />}
+        <AccountMenu />
       </div>
     </header>
   );

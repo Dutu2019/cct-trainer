@@ -1,13 +1,16 @@
 "use client";
 
-import { Check, Eye, EyeOff, Pause, Play, Ruler, Square, X } from "lucide-react";
+import { Check, Diff, Eye, EyeOff, Hash, Layers, Pause, Play, Ruler, Square, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CardRow } from "@/components/PlayingCard";
 import { Shoe } from "@/components/Shoe";
 import { type Card, buildShoe, hiLo, randomInt } from "@/lib/cards";
 import { signed } from "@/lib/deviations";
 import { DEALER, type TableEvent, autoRound } from "@/lib/table";
+import { SessionHistory } from "@/components/SessionHistory";
+import { COUNT_MODE_LABEL, type CountMode, saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
+import { rulesLabel } from "@/lib/rules";
 import { useRules } from "@/lib/useRules";
 
 interface TableState {
@@ -21,18 +24,25 @@ interface Quiz {
   decksLeft: number;
 }
 
+/** The answers are null (and not OK) for the part the mode doesn't ask. */
 interface QuizResult {
   rcOk: boolean;
   decksOk: boolean;
   rc: number;
-  decksAnswer: number;
+  decksAnswer: number | null;
   decksActual: number;
-  rcAnswer: number;
+  rcAnswer: number | null;
 }
 
 const PENETRATION = 0.75;
 // speed: ms per card; askEvery: rounds between questions (0 = random 1-5)
-const DEFAULTS = { speed: 700, askEvery: 3, precision: 0.5 as 0.5 | 1, seatsN: 3, marks: false };
+const DEFAULTS = { mode: "both" as CountMode, speed: 700, askEvery: 3, precision: 0.5 as 0.5 | 1, seatsN: 3, marks: false };
+
+const MODES: { mode: CountMode; icons: LucideIcon[] }[] = [
+  { mode: "both", icons: [Hash, Layers] },
+  { mode: "count", icons: [Hash] },
+  { mode: "decks", icons: [Layers] },
+];
 
 function roundTo(x: number, step: number) {
   return Math.round(x / step) * step;
@@ -41,7 +51,10 @@ function roundTo(x: number, step: number) {
 export function CountTrainer() {
   const [rules] = useRules();
   const [cfg, setCfg] = useSettings("cct-count", DEFAULTS);
-  const { speed, askEvery, precision, seatsN, marks } = cfg;
+  const { mode, speed, askEvery, precision, seatsN, marks } = cfg;
+  const asksRc = mode !== "decks";
+  const asksDecks = mode !== "count";
+  const setMode = (v: CountMode) => setCfg({ mode: v });
   const setSpeed = (v: number) => setCfg({ speed: v });
   const setAskEvery = (v: number) => setCfg({ askEvery: v });
   const setPrecision = (v: 0.5 | 1) => setCfg({ precision: v });
@@ -69,6 +82,37 @@ export function CountTrainer() {
   const nextAskAt = useRef(3);
   const rcRef = useRef(0);
   const holeRef = useRef<Card | null>(null);
+  // For the saved session: answers given, rounds dealt, start time, saved yet.
+  const runRef = useRef<{ quizzes: QuizResult[]; rounds: number; started: number; saved: boolean } | null>(null);
+  const cfgRef = useRef({ cfg, rules });
+  useEffect(() => {
+    cfgRef.current = { cfg, rules };
+  });
+
+  /** Saves the run to the history once, if at least one question was answered. */
+  const saveRun = useCallback(() => {
+    const run = runRef.current;
+    if (!run || run.saved || run.quizzes.length === 0) return;
+    run.saved = true;
+    const { cfg: c, rules: r } = cfgRef.current;
+    void saveSession(
+      "count",
+      {
+        rules: rulesLabel(r),
+        mode: c.mode,
+        asked: run.quizzes.length,
+        rcOk: run.quizzes.filter((q) => q.rcOk).length,
+        decksOk: run.quizzes.filter((q) => q.decksOk).length,
+        rounds: run.rounds,
+        speedMs: c.speed,
+        precision: c.precision,
+        players: c.seatsN,
+        seconds: Math.round((Date.now() - run.started) / 1000),
+      },
+      { quizzes: run.quizzes },
+    );
+  }, []);
+  useEffect(() => saveRun, [saveRun]);
 
   const pickNextAsk = useCallback(() => {
     nextAskAt.current = askEvery === 0 ? 1 + randomInt(5) : askEvery;
@@ -82,6 +126,12 @@ export function CountTrainer() {
     setRemaining(rules.decks * 52);
   }, [rules.decks]);
 
+  // On a phone the question opens below the table, so bring it into view.
+  const quizPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (quiz) quizPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [quiz, result]);
+
   const start = () => {
     newShoe();
     pickNextAsk();
@@ -90,6 +140,7 @@ export function CountTrainer() {
     evIdx.current = 0;
     setTable({ seats: Array.from({ length: seatsN }, () => []), dealer: [], holeHidden: true });
     setStats({ asked: 0, rc: 0, decks: 0 });
+    runRef.current = { quizzes: [], rounds: 0, started: Date.now(), saved: false };
     setQuiz(null);
     setResult(null);
     setPaused(false);
@@ -125,6 +176,7 @@ export function CountTrainer() {
       }
       const { events, used } = autoRound(shoeRef.current, posRef.current, seatsN, rules);
       posRef.current += used;
+      if (runRef.current) runRef.current.rounds++;
       eventsRef.current = events;
       evIdx.current = 0;
       holeRef.current = null;
@@ -153,13 +205,18 @@ export function CountTrainer() {
     return () => clearInterval(id);
   }, [running, paused, quiz, tick, speed]);
 
+  const canSubmit = (!asksRc || /\d/.test(rcInput)) && (!asksDecks || decksInput !== null);
+
   const submit = () => {
-    if (!quiz || decksInput === null || rcInput.trim() === "") return;
-    const rcAnswer = Number(rcInput);
+    if (!quiz || !canSubmit) return;
+    const rcAnswer = asksRc ? Number(rcInput) : null;
+    const decksAnswer = asksDecks ? decksInput : null;
     const decksActual = quiz.decksLeft;
     const rcOk = rcAnswer === quiz.rc;
-    const decksOk = Math.abs(decksInput - decksActual) <= precision / 2 + 1e-9;
-    setResult({ rcOk, decksOk, rc: quiz.rc, rcAnswer, decksAnswer: decksInput, decksActual });
+    const decksOk = decksAnswer !== null && Math.abs(decksAnswer - decksActual) <= precision / 2 + 1e-9;
+    const res = { rcOk, decksOk, rc: quiz.rc, rcAnswer, decksAnswer, decksActual };
+    setResult(res);
+    runRef.current?.quizzes.push(res);
     setStats((s) => ({ asked: s.asked + 1, rc: s.rc + (rcOk ? 1 : 0), decks: s.decks + (decksOk ? 1 : 0) }));
   };
 
@@ -186,6 +243,19 @@ export function CountTrainer() {
 
   const settings = (
     <div className="panel space-y-4">
+      {!running && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-28 text-sm text-white/50">Practice</span>
+          {MODES.map(({ mode: m, icons }) => (
+            <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m} className={`${chip(mode === m)} inline-flex items-center gap-1.5`}>
+              {icons.map((Icon, i) => (
+                <Icon key={i} className="size-4" />
+              ))}
+              {COUNT_MODE_LABEL[m]}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <span className="w-28 text-sm text-white/50">Deal speed</span>
         <input type="range" min={150} max={1500} step={50} value={1650 - speed} onChange={(e) => setSpeed(1650 - Number(e.target.value))} className="w-48 accent-emerald-500" />
@@ -202,15 +272,17 @@ export function CountTrainer() {
           Random
         </button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="w-28 text-sm text-white/50">Decks precision</span>
-        <button type="button" onClick={() => setPrecision(0.5)} className={chip(precision === 0.5)}>
-          ½ deck
-        </button>
-        <button type="button" onClick={() => setPrecision(1)} className={chip(precision === 1)}>
-          1 deck
-        </button>
-      </div>
+      {asksDecks && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-28 text-sm text-white/50">Decks precision</span>
+          <button type="button" onClick={() => setPrecision(0.5)} className={chip(precision === 0.5)}>
+            ½ deck
+          </button>
+          <button type="button" onClick={() => setPrecision(1)} className={chip(precision === 1)}>
+            1 deck
+          </button>
+        </div>
+      )}
       {!running && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="w-28 text-sm text-white/50">Players</span>
@@ -232,6 +304,7 @@ export function CountTrainer() {
         <button type="button" className="btn-primary" onClick={start}>
           <Play className="size-4" /> Start
         </button>
+        <SessionHistory kind="count" note="Saved when you stop or leave the page, if you answered at least one question." />
       </div>
     );
   }
@@ -244,7 +317,15 @@ export function CountTrainer() {
         <button type="button" className="btn-ghost" onClick={() => setPaused((p) => !p)} title={paused ? "Resume" : "Pause"}>
           {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
         </button>
-        <button type="button" className="btn-ghost" onClick={() => setRunning(false)} title="Stop">
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => {
+            saveRun();
+            setRunning(false);
+          }}
+          title="Stop"
+        >
           <Square className="size-4" />
         </button>
         <button type="button" className={`btn-ghost ${marks ? "ring-2 ring-emerald-500" : ""}`} onClick={() => setMarks((m) => !m)} title="Deck ruler on the shoe">
@@ -259,8 +340,8 @@ export function CountTrainer() {
           </span>
         )}
         <div className="ml-auto flex items-center gap-3 font-mono text-sm">
-          <span title="Running count right">RC {stats.rc}/{stats.asked}</span>
-          <span title="Decks remaining right">Decks {stats.decks}/{stats.asked}</span>
+          {asksRc && <span title="Running count right">RC {stats.rc}/{stats.asked}</span>}
+          {asksDecks && <span title="Decks remaining right">Decks {stats.decks}/{stats.asked}</span>}
         </div>
       </div>
 
@@ -283,49 +364,77 @@ export function CountTrainer() {
             <Shoe decks={rules.decks} remaining={remaining} marks={marks} className="w-full" />
           </div>
           {quiz && (
-            <div className="panel space-y-3">
+            <div ref={quizPanel} className="panel space-y-3">
               {!result ? (
                 <>
-                  <label className="block">
-                    <span className="text-sm text-white/60">Running count</span>
-                    <input
-                      autoFocus
-                      type="number"
-                      inputMode="numeric"
-                      value={rcInput}
-                      onChange={(e) => setRcInput(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-white/10 px-3 py-2 font-mono text-2xl outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </label>
-                  <div>
-                    <span className="text-sm text-white/60">Decks remaining</span>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {deckOptions.map((d) => (
-                        <button key={d} type="button" onClick={() => setDecksInput(d)} className={`w-12 rounded-lg py-1.5 font-mono text-sm ${decksInput === d ? "bg-emerald-600" : "bg-white/10"}`}>
-                          {d}
+                  {asksRc && (
+                    <div>
+                      <span className="text-sm text-white/60">Running count</span>
+                      <div className="mt-1 flex gap-2">
+                        {/* Phone number pads have no minus key, hence the button. */}
+                        <button
+                          type="button"
+                          title="Switch between plus and minus"
+                          // Keeps the focus, and so the phone keyboard, on the input.
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setRcInput((v) => (v.startsWith("-") ? v.slice(1) : `-${v}`))}
+                          className={`flex w-14 shrink-0 items-center justify-center rounded-xl ${rcInput.startsWith("-") ? "bg-emerald-600" : "bg-white/10 hover:bg-white/20"}`}
+                        >
+                          <Diff className="size-6" />
                         </button>
-                      ))}
+                        <input
+                          autoFocus
+                          aria-label="Running count"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={rcInput}
+                          onChange={(e) => {
+                            const v = e.target.value.replace("\u2212", "-");
+                            if (/^[+-]?\d*$/.test(v)) setRcInput(v.replace("+", ""));
+                          }}
+                          className="w-full min-w-0 rounded-xl bg-white/10 px-3 py-2 font-mono text-2xl outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
                     </div>
-                  </div>
-                  <button type="button" className="btn-primary w-full" onClick={submit} disabled={decksInput === null || rcInput.trim() === ""}>
+                  )}
+                  {asksDecks && (
+                    <div>
+                      <span className="text-sm text-white/60">Decks remaining</span>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {deckOptions.map((d) => (
+                          <button key={d} type="button" onClick={() => setDecksInput(d)} className={`w-12 rounded-lg py-1.5 font-mono text-sm ${decksInput === d ? "bg-emerald-600" : "bg-white/10"}`}>
+                            {d}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <button type="button" className="btn-primary w-full" onClick={submit} disabled={!canSubmit}>
                     <Check className="size-4" />
                   </button>
                 </>
               ) : (
                 <>
-                  <div className={`flex items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
-                    {result.rcOk ? <Check className="size-5" /> : <X className="size-5" />}
-                    RC {signed(result.rc)}
-                    {!result.rcOk && <span className="text-sm text-white/50">(you: {signed(result.rcAnswer)})</span>}
-                  </div>
-                  <div className={`flex items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
-                    {result.decksOk ? <Check className="size-5" /> : <X className="size-5" />}
-                    {result.decksActual.toFixed(2)} decks
-                    {!result.decksOk && <span className="text-sm text-white/50">(you: {result.decksAnswer}, nearest {roundTo(result.decksActual, precision)})</span>}
-                  </div>
-                  <div className="font-mono text-sm text-white/60">
-                    TC {(result.rc / result.decksActual).toFixed(2)} → {signed(Math.floor(result.rc / result.decksActual))}
-                  </div>
+                  {result.rcAnswer !== null && (
+                    <div className={`flex items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
+                      {result.rcOk ? <Check className="size-5" /> : <X className="size-5" />}
+                      RC {signed(result.rc)}
+                      {!result.rcOk && <span className="text-sm text-white/50">(you: {signed(result.rcAnswer)})</span>}
+                    </div>
+                  )}
+                  {result.decksAnswer !== null && (
+                    <div className={`flex items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
+                      {result.decksOk ? <Check className="size-5" /> : <X className="size-5" />}
+                      {result.decksActual.toFixed(2)} decks
+                      {!result.decksOk && <span className="text-sm text-white/50">(you: {result.decksAnswer}, nearest {roundTo(result.decksActual, precision)})</span>}
+                    </div>
+                  )}
+                  {asksRc && asksDecks && (
+                    <div className="font-mono text-sm text-white/60">
+                      TC {(result.rc / result.decksActual).toFixed(2)} → {signed(Math.floor(result.rc / result.decksActual))}
+                    </div>
+                  )}
                   <button type="button" className="btn-primary w-full" onClick={cont} title="Keep dealing (Enter)">
                     <Play className="size-4" />
                   </button>

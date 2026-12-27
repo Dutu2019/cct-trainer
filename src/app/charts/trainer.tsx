@@ -21,7 +21,10 @@ import {
   deviationsFor,
   indexLabel,
 } from "@/lib/deviations";
+import { SessionHistory } from "@/components/SessionHistory";
+import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
+import { rulesLabel } from "@/lib/rules";
 import { ACTION_NAMES, type Action } from "@/lib/strategy";
 import { useRules } from "@/lib/useRules";
 
@@ -388,6 +391,14 @@ export function ChartsTrainer() {
                   onClick={() => {
                     setChecked(true);
                     setEditing(null);
+                    const right = Object.entries(truth).filter(([k, t]) => same(answers[k], t)).length;
+                    const total = Object.keys(truth).length;
+                    const extra = Object.keys(answers).filter((k) => !truth[k]).length;
+                    void saveSession(
+                      "charts",
+                      { rules: rulesLabel(rules), level, right, total, extra, pct: total ? right / total : 1 },
+                      { answers },
+                    );
                   }}
                 >
                   <Check className="size-4" /> Check
@@ -417,6 +428,7 @@ export function ChartsTrainer() {
           </div>
         </div>
       )}
+      <SessionHistory kind="charts" note="Saved each time you check a filled-in chart." />
     </div>
   );
 }

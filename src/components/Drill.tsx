@@ -25,6 +25,15 @@ export interface Question {
 
 export type CountView = "tc" | "rc";
 
+/** What a finished drill reports, for saving to the history. */
+export interface DrillResult {
+  hands: number;
+  decisions: number;
+  correct: number;
+  retry: boolean;
+  missed: { player: Card[]; up: Card; picked: string; correct: string; count?: string }[];
+}
+
 export interface Rules4Drill {
   /** The right play, given the hand, the allowed plays and the true count (if counting). */
   answer: (
@@ -64,8 +73,6 @@ interface Play {
   step: "insurance" | "play";
 }
 
-const AUTO_NEXT_MS = 450;
-
 function countText(rc: number, decks: number, view: CountView) {
   return view === "tc"
     ? `TC ${signed(rc / decks, 1)}`
@@ -99,12 +106,15 @@ export function Drill({
   logic,
   view,
   onExit,
+  onFinish,
 }: {
   count: number;
   makeQuestion: () => Question;
   logic: Rules4Drill;
   view?: CountView;
   onExit: () => void;
+  /** Called once when the last hand is done. */
+  onFinish?: (r: DrillResult) => void;
 }) {
   const [play, setPlay] = useState<Play>(() => newPlay(makeQuestion()));
   const [handsDone, setHandsDone] = useState(0);
@@ -114,7 +124,7 @@ export function Drill({
     apply: () => void;
   } | null>(null);
   const [retry, setRetry] = useState<Question[] | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reported = useRef(false);
 
   const total = retry ? retry.length : count;
   const finished = handsDone >= total;
@@ -123,6 +133,7 @@ export function Drill({
   const tc = play.rc / decks;
   const up = cardValue(play.q.up.rank);
   const hand = play.hands[play.active];
+  const isSplit = play.hands.length > 1;
 
   const nextQuestion = useCallback(() => {
     const done = handsDone + 1;
@@ -163,8 +174,8 @@ export function Drill({
         let next = p.active + 1;
         while (next < p.hands.length && handOver(p.hands[next])) next++;
         if (next >= p.hands.length) {
-          setPlay(p);
-          timer.current = setTimeout(nextQuestion, 700);
+          // Hand finished: straight to the next one, no pause.
+          nextQuestion();
           return;
         }
         p.active = next;
@@ -174,15 +185,11 @@ export function Drill({
     [play, nextQuestion],
   );
 
+  /** Logs a decision. A right one is played at once; a wrong one waits on the correction screen. */
   const record = (d: Decision, then: () => void) => {
     setDecisions((ds) => [...ds, d]);
-    setPending({ d, apply: then });
-    if (d.ok) {
-      timer.current = setTimeout(() => {
-        setPending(null);
-        then();
-      }, AUTO_NEXT_MS);
-    }
+    if (d.ok) then();
+    else setPending({ d, apply: then });
   };
 
   const allowed = logic.allowed(hand.cards, {
@@ -261,15 +268,20 @@ export function Drill({
     return () => window.removeEventListener("keydown", onKey);
   }, [next]);
 
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    if (!finished || reported.current) return;
+    reported.current = true;
+    onFinish?.({
+      hands: total,
+      decisions: decisions.length,
+      correct: decisions.filter((d) => d.ok).length,
+      retry: retry !== null,
+      missed: decisions.filter((d) => !d.ok).map((d) => ({ player: d.player, up: d.up, picked: d.picked, correct: d.correct, count: d.count })),
+    });
+  }, [finished, total, decisions, retry, onFinish]);
 
   const restart = (list: Question[] | null) => {
-    if (timer.current) clearTimeout(timer.current);
+    reported.current = false;
     setRetry(list);
     setPlay(newPlay(list ? list[0] : makeQuestion()));
     setHandsDone(0);
@@ -375,20 +387,13 @@ export function Drill({
         </span>
       </div>
 
-      <div className="felt flex min-h-96 flex-col items-center justify-center gap-6 rounded-4xl p-6">
-        {counting && (
-          <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">
-            {countText(play.rc, decks, view ?? "tc")}
-          </div>
-        )}
+      <div className="felt flex min-h-96 flex-col items-center justify-center gap-4 rounded-[2rem] p-4 sm:gap-6 sm:p-6">
+        {counting && <div className="rounded-xl bg-black/40 px-4 py-2 font-mono text-lg">{countText(play.rc, decks, view ?? "tc")}</div>}
         <PlayingCard card={play.q.up} size="lg" />
-        <div className="flex flex-wrap justify-center gap-6">
+        <div className={isSplit ? "grid grid-cols-2 gap-2 sm:gap-4" : "flex justify-center"}>
           {play.hands.map((h, i) => (
-            <div
-              key={i}
-              className={`rounded-xl p-1 ${play.hands.length > 1 && i === play.active ? "ring-2 ring-amber-300" : ""}`}
-            >
-              <CardRow cards={h.cards} size="lg" />
+            <div key={i} className={`flex justify-center rounded-xl p-1 ${isSplit && i === play.active ? "ring-2 ring-amber-300" : ""}`}>
+              <CardRow cards={h.cards} size={isSplit ? "split" : "lg"} />
             </div>
           ))}
         </div>
@@ -417,20 +422,8 @@ export function Drill({
       ) : (
         <ActionButtons
           onPick={onPlay}
-          enabled={{
-            H: true,
-            S: true,
-            D: allowed.double,
-            P: allowed.split,
-            R: allowed.surrender,
-          }}
-          correct={
-            pending && !pending.d.ok
-              ? (pending.d.correct as Action)
-              : pending?.d.ok
-                ? (pending.d.picked as Action)
-                : null
-          }
+          enabled={{ H: true, S: true, D: allowed.double, P: allowed.split, R: allowed.surrender }}
+          correct={pending ? (pending.d.correct as Action) : null}
           picked={pending ? (pending.d.picked as Action) : null}
           disabled={!!pending || !handActive}
         />

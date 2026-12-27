@@ -5,6 +5,16 @@ const SIZES = {
   sm: "w-10",
   md: "w-16 sm:w-20",
   lg: "w-20 sm:w-28",
+  // Split hands: small enough for two hands side by side on a phone.
+  split: "w-12 sm:w-16",
+};
+
+/** How far each card slides over the one before it. */
+const OVERLAP: Record<keyof typeof SIZES, string> = {
+  sm: "-ml-5",
+  md: "-ml-8 sm:-ml-10",
+  lg: "-ml-8 sm:-ml-10",
+  split: "-ml-7 sm:-ml-9",
 };
 
 function componentName(card: Card): string {
@@ -53,7 +63,7 @@ export function CardRow({
           key={i}
           card={hideSecond && i === 1 ? null : c}
           size={size}
-          className={i > 0 && overlap ? (size === "sm" ? "-ml-5" : "-ml-8 sm:-ml-10") : i > 0 ? "ml-2" : ""}
+          className={i > 0 && overlap ? OVERLAP[size] : i > 0 ? "ml-2" : ""}
         />
       ))}
     </div>
