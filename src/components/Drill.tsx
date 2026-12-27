@@ -172,13 +172,18 @@ export function Drill({
         const second: HandState = { cards: [h.cards.pop()!], fromSplit: true };
         h.fromSplit = true;
         h.cards.push(draw());
-        second.cards.push(draw());
         p.hands.splice(p.active + 1, 0, second);
         over = handOver(h);
       }
       if (over) {
         let next = p.active + 1;
-        while (next < p.hands.length && handOver(p.hands[next])) next++;
+        while (next < p.hands.length) {
+          const nh = p.hands[next];
+          // A split hand only gets its second card when its turn starts.
+          if (nh.cards.length === 1) nh.cards.push(draw());
+          if (!handOver(nh)) break;
+          next++;
+        }
         if (next >= p.hands.length) {
           // Hand finished: straight to the next one, no pause.
           nextQuestion();
@@ -504,7 +509,7 @@ function InsButton({
   );
 }
 
-function Badge({ a, tone }: { a: Action | "I" | "NI"; tone: "good" | "bad" }) {
+export function Badge({ a, tone }: { a: Action | "I" | "NI"; tone: "good" | "bad" }) {
   const cls = tone === "good" ? "bg-emerald-600" : "bg-rose-600/80";
   if (a === "I" || a === "NI") {
     const Icon = a === "I" ? ShieldCheck : ShieldX;

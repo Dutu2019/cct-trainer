@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, History, Repeat, Trash2 } from "lucide-react";
+import { BadgeCheck, History, Repeat } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import { LEVEL_LABEL, signed } from "@/lib/deviations";
@@ -102,11 +102,9 @@ export const COLUMNS: { [K in SessionKind]: Column<StoredSession<K>["summary"]>[
 export function HistoryTable<K extends SessionKind>({
   kind,
   sessions,
-  onDelete,
 }: {
   kind: K;
   sessions: StoredSession<K>[];
-  onDelete?: (id: string) => void;
 }) {
   const cols = COLUMNS[kind] as Column<StoredSession<K>["summary"]>[];
   return (
@@ -120,7 +118,6 @@ export function HistoryTable<K extends SessionKind>({
                 {c.label}
               </th>
             ))}
-            {onDelete && <th />}
           </tr>
         </thead>
         <tbody className="font-mono">
@@ -132,13 +129,6 @@ export function HistoryTable<K extends SessionKind>({
                   {c.cell(x.summary)}
                 </td>
               ))}
-              {onDelete && (
-                <td className="text-right">
-                  <button type="button" onClick={() => onDelete(x.id)} title="Delete this session" className="text-white/30 hover:text-rose-300">
-                    <Trash2 className="size-4" />
-                  </button>
-                </td>
-              )}
             </tr>
           ))}
         </tbody>
@@ -150,7 +140,7 @@ export function HistoryTable<K extends SessionKind>({
 /** The signed-in user's past sessions of one kind, shown at the bottom of each trainer page. */
 export function SessionHistory({ kind, note }: { kind: SessionKind; note?: ReactNode }) {
   const { user } = useAuth();
-  const { sessions, error, remove } = useHistory(kind, user?.id);
+  const { sessions, error } = useHistory(kind, user?.id);
   return (
     <section className="panel space-y-2">
       <h2 className="flex items-center gap-2 font-semibold">
@@ -165,7 +155,7 @@ export function SessionHistory({ kind, note }: { kind: SessionKind; note?: React
       ) : sessions.length === 0 ? (
         <p className="text-sm text-white/40">No sessions yet. Finished sessions show up here.</p>
       ) : (
-        <HistoryTable kind={kind} sessions={sessions} onDelete={(id) => void remove(id)} />
+        <HistoryTable kind={kind} sessions={sessions} />
       )}
     </section>
   );
