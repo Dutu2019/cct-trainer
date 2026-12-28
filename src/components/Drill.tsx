@@ -325,7 +325,7 @@ export function Drill({
           <div className="text-white/60">
             {right} of {decisions.length} decisions over {total} hands
           </div>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap justify-center gap-2">
             <button
               type="button"
               className="btn-primary"

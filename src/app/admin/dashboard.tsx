@@ -118,7 +118,7 @@ function UserDetail({ user }: { user: UserRow }) {
         <Avatar url={user.avatar_url} />
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{user.name ?? "No name"}</div>
-          <div className="text-sm text-white/50">{user.email}</div>
+          <div className="break-all text-sm text-white/50">{user.email}</div>
         </div>
         <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
           <span className="text-white/50">Joined</span>

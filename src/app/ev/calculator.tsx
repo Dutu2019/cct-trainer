@@ -6,6 +6,7 @@ import {
   type Betting,
   type EvResult,
   type Game,
+  MAX_SPREAD_HANDS,
   RAMP_LABELS,
   simulate,
 } from "@/lib/ev";
@@ -25,6 +26,7 @@ const GAME: Game = {
 const BET: Betting = {
   unit: 25,
   ramp: [1, 1, 2, 4, 6, 8, 8],
+  hands: [1, 1, 1, 1, 1, 1, 1],
   bankroll: 10000,
   roundsPerHour: 100,
 };
@@ -39,10 +41,11 @@ const PRESETS: [string, number[]][] = [
 const money = (x: number) =>
   `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: Math.abs(x) < 100 ? 2 : 0 })}`;
 const pct = (x: number, d = 2) => `${(x * 100).toFixed(d)}%`;
+const pctShort = (x: number) => (x > 0 && x < 0.01 ? "<1%" : `${Math.round(x * 100)}%`);
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="flex items-center justify-between gap-3 text-sm">
+    <label className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
       <span className="text-white/60">{label}</span>
       {children}
     </label>
@@ -69,6 +72,7 @@ function Num({
       step={step}
       min={min}
       onChange={(e) => onChange(Number(e.target.value))}
+      onFocus={(e) => e.currentTarget.select()}
       className={`${className} rounded-lg bg-white/10 px-2 py-1 text-right font-mono outline-none focus:ring-2 focus:ring-emerald-500`}
     />
   );
@@ -84,7 +88,7 @@ function Seg<T extends string | number | boolean>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex gap-1">
+    <div className="flex flex-wrap justify-end gap-1">
       {options.map(([v, l]) => (
         <button
           key={String(v)}
@@ -109,10 +113,10 @@ function Stat({
   tone?: "good" | "bad";
 }) {
   return (
-    <div className="rounded-xl bg-white/5 p-3">
+    <div className="min-w-0 rounded-xl bg-white/5 p-3">
       <div className="text-xs text-white/50">{label}</div>
       <div
-        className={`font-mono text-xl font-bold ${tone === "good" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : ""}`}
+        className={`wrap-break-word font-mono text-lg font-bold sm:text-xl ${tone === "good" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : ""}`}
       >
         {value}
       </div>
@@ -125,6 +129,12 @@ export function EvCalculator() {
   const [bet, b] = useSettings("cct-ev-bet", BET);
   const [result, setResult] = useState<EvResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const spreadHands = RAMP_LABELS.map((_, i) =>
+    Math.max(
+      0,
+      Math.min(MAX_SPREAD_HANDS, Math.round(bet.hands?.[i] ?? 1)),
+    ),
+  );
 
   const run = () => {
     setBusy(true);
@@ -249,11 +259,9 @@ export function EvCalculator() {
               step={10}
             />
           </Field>
-          <div className="pt-2">
-            <div className="mb-1 flex flex-wrap items-center gap-1 text-sm text-white/60">
-              <span className="mr-auto">
-                Bet spread (units by true count, 0 = sit out)
-              </span>
+          <div className="space-y-2 pt-2">
+            <div className="flex flex-wrap items-center gap-1 text-sm text-white/60">
+              <span className="mr-auto">Bet spread</span>
               {PRESETS.map(([name, ramp]) => (
                 <button
                   key={name}
@@ -265,26 +273,63 @@ export function EvCalculator() {
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-1 text-center">
-              {RAMP_LABELS.map((l, i) => (
-                <div key={l}>
-                  <div className="font-mono text-xs text-white/50">{l}</div>
-                  <input
-                    type="number"
-                    min={0}
-                    value={bet.ramp[i]}
-                    onChange={(e) =>
-                      b({
-                        ramp: bet.ramp.map((x, j) =>
-                          j === i ? Number(e.target.value) : x,
-                        ),
-                      })
-                    }
-                    className="w-full rounded-lg bg-white/10 py-1 text-center font-mono outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
+            <div className="grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] items-center gap-1 text-center">
+              <div />
+              {RAMP_LABELS.map((l) => (
+                <div key={l} className="font-mono text-xs text-white/50">
+                  {l}
                 </div>
               ))}
+              <div className="text-left text-[10px] uppercase tracking-wide text-white/40">
+                Units
+              </div>
+              {RAMP_LABELS.map((l, i) => (
+                <input
+                  key={l}
+                  type="number"
+                  min={0}
+                  value={bet.ramp[i]}
+                  title={`Units per hand at true count ${l} (0 = sit out)`}
+                  aria-label={`Units per hand at true count ${l}`}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) =>
+                    b({
+                      ramp: bet.ramp.map((x, j) =>
+                        j === i ? Number(e.target.value) : x,
+                      ),
+                    })
+                  }
+                  className="w-full min-w-0 rounded-lg bg-white/10 px-0.5 py-1 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500 sm:text-sm"
+                />
+              ))}
+              <div className="text-left text-[10px] uppercase tracking-wide text-white/40">
+                Hands
+              </div>
+              {RAMP_LABELS.map((l, i) => (
+                <input
+                  key={l}
+                  type="number"
+                  min={0}
+                  max={MAX_SPREAD_HANDS}
+                  value={spreadHands[i]}
+                  title={`Hands played at true count ${l} (0 = sit out)`}
+                  aria-label={`Hands played at true count ${l}`}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) =>
+                    b({
+                      hands: spreadHands.map((x, j) =>
+                        j === i ? Number(e.target.value) : x,
+                      ),
+                    })
+                  }
+                  className="w-full min-w-0 rounded-lg bg-white/10 px-0.5 py-1 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500 sm:text-sm"
+                />
+              ))}
             </div>
+            <p className="text-[11px] text-white/40">
+              Units are per hand; 0 units or 0 hands sits out. Example: 1 hand
+              of $15 up to 2 hands of $300 with a $15 unit and 20 units at +6.
+            </p>
           </div>
           <button
             type="button"
@@ -328,7 +373,7 @@ export function EvCalculator() {
               tone={result.advantage > 0 ? "good" : "bad"}
             />
             <Stat label="Off the top edge" value={pct(result.base)} />
-            <Stat label="Average bet" value={money(result.avgBet)} />
+            <Stat label="Avg bet / round" value={money(result.avgBet)} />
             <Stat label="EV per round" value={money(result.evPerRound)} />
             <Stat
               label="N0 (hours)"
@@ -343,25 +388,34 @@ export function EvCalculator() {
             <div className="mb-2 text-sm text-white/60">
               How often each true count comes up, with your edge and bet there
             </div>
-            <div className="flex h-48 items-end gap-1">
+            <div className="flex h-48 items-end gap-0 sm:gap-1">
               {result.buckets.map((k) => (
                 <div
                   key={k.tc}
-                  className="flex flex-1 flex-col items-center justify-end gap-1"
-                  title={`TC ${k.tc}: ${pct(k.freq, 1)} of rounds, edge ${pct(k.edge)}, bet ${k.units}u`}
+                  className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                  title={`TC ${k.tc}: ${pct(k.freq, 1)} of rounds, edge ${pct(k.edge)}, ${
+                    k.hands > 0
+                      ? `bet ${k.hands} × ${money(k.units * bet.unit)} per hand (${money(k.hands * k.units * bet.unit)} total)`
+                      : "sit out"
+                  }`}
                 >
-                  <div className="font-mono text-[10px] text-white/50">
-                    {pct(k.freq, 1)}
+                  <div className="font-mono text-[8px] text-white/50 sm:text-[10px]">
+                    <span className="hidden sm:inline">{pct(k.freq, 1)}</span>
+                    <span className="sm:hidden">{pctShort(k.freq)}</span>
                   </div>
                   <div
                     className={`w-full rounded-t ${k.edge > 0 ? "bg-emerald-500" : "bg-rose-500/70"}`}
                     style={{ height: `${(k.freq / maxFreq) * 120}px` }}
                   />
-                  <div className="font-mono text-xs">
+                  <div className="font-mono text-[8px] sm:text-xs">
                     {k.tc > 0 ? `+${k.tc}` : k.tc}
                   </div>
-                  <div className="font-mono text-[10px] text-amber-300">
-                    {k.units}u
+                  <div className="max-w-full truncate font-mono text-[8px] text-amber-300 sm:text-[10px]">
+                    {k.hands === 0
+                      ? "0"
+                      : k.hands > 1
+                        ? `${k.hands}×${k.units}`
+                        : `${k.units}u`}
                   </div>
                 </div>
               ))}
@@ -370,10 +424,11 @@ export function EvCalculator() {
           <div className="space-y-1 text-xs text-white/40">
             <p>
               Model: off-the-top edge from rule effects, +0.5% per true count,
-              variance of 1.32 units² per hand, and true count frequencies from{" "}
-              {Math.round(18000 / game.decks).toLocaleString()} simulated shoes.
-              Risk of ruin = e^(−2 · EV · bankroll ÷ variance), for an unlimited
-              session.
+              variance of 1.32 units² per hand with 0.48 covariance between
+              simultaneous hands, and true count frequencies from{" "}
+              {Math.round(18000 / game.decks).toLocaleString()} simulated shoes
+              (including the extra hands in your spread). Risk of ruin = e^(−2 ·
+              EV · bankroll ÷ variance), for an unlimited session.
             </p>
             <p>
               Checked against published simulations: for 6 decks, S17, DAS,
