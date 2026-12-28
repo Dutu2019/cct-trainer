@@ -754,6 +754,7 @@ export function CountTrainer() {
                           inputMode="numeric"
                           autoComplete="off"
                           value={rcInput}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => {
                             const v = e.target.value.replace("\u2212", "-");
                             if (/^[+-]?\d*$/.test(v)) setRcInput(v.replace("+", ""));
@@ -782,14 +783,14 @@ export function CountTrainer() {
               ) : (
                 <>
                   {result.rcAnswer !== null && (
-                    <div className={`flex items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
+                    <div className={`flex flex-wrap items-center gap-2 font-mono text-lg ${result.rcOk ? "text-emerald-300" : "text-rose-300"}`}>
                       {result.rcOk ? <Check className="size-5" /> : <X className="size-5" />}
                       RC {signed(result.rc)}
                       {!result.rcOk && <span className="text-sm text-white/50">(you: {signed(result.rcAnswer)})</span>}
                     </div>
                   )}
                   {result.decksAnswer !== null && (
-                    <div className={`flex items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
+                    <div className={`flex flex-wrap items-center gap-2 font-mono text-lg ${result.decksOk ? "text-emerald-300" : "text-rose-300"}`}>
                       {result.decksOk ? <Check className="size-5" /> : <X className="size-5" />}
                       {result.decksActual.toFixed(2)} decks
                       {!result.decksOk && <span className="text-sm text-white/50">(you: {result.decksAnswer}, nearest {roundTo(result.decksActual, precision)})</span>}

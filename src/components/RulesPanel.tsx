@@ -33,7 +33,7 @@ export function RulesPanel() {
         <span className="hidden sm:inline">{rulesLabel(rules)}</span>
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-72 space-y-3 rounded-xl border border-white/10 bg-zinc-900 p-4 shadow-2xl">
+        <div className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] space-y-3 rounded-xl border border-white/10 bg-zinc-900 p-4 shadow-2xl">
           <div>
             <div className="mb-1 text-xs uppercase tracking-wider text-white/50">Decks</div>
             <div className="flex gap-1">

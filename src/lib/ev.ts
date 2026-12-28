@@ -3,7 +3,10 @@
  *  - off-the-top edge from published rule effects (basic strategy),
  *  - each true count point worth about +0.5% edge,
  *  - true count frequencies from simulating real shoes to the given penetration,
- *  - variance about 1.32 squared units per hand.
+ *  - variance about 1.32 squared units per hand (plus 0.48 covariance for
+ *    simultaneous hands),
+ *  - bet spread hands are played per hand and change how many hands are dealt
+ *    in the shoe simulation.
  */
 export interface Game {
   decks: number;
@@ -19,13 +22,41 @@ export interface Game {
 
 export interface Betting {
   unit: number; // $ per unit (table minimum)
-  /** Units bet by floored true count: index 0 = TC <= 0, 1..5 = TC 1..5, 6 = TC >= 6. 0 = sit out. */
+  /** Units bet per hand by floored true count: index 0 = TC <= 0, 1..5 = TC 1..5, 6 = TC >= 6. 0 = sit out. */
   ramp: number[];
+  /** Hands played by floored true count. Missing = one hand; 0 = sit out. */
+  hands?: number[];
   bankroll: number;
   roundsPerHour: number;
 }
 
 export const RAMP_LABELS = ["≤0", "+1", "+2", "+3", "+4", "+5", "≥+6"];
+export const MAX_SPREAD_HANDS = 4;
+/** Covariance (in squared units) between two simultaneous hands, mostly from the shared dealer hand. */
+export const HANDS_COVARIANCE = 0.48;
+
+const rampIndex = (tc: number) => Math.max(0, Math.min(6, tc));
+
+/** Clamped hand count for a true count bucket (0 = sit out). */
+export function handsFor(b: Betting, tc: number): number {
+  const raw = b.hands?.[rampIndex(tc)] ?? 1;
+  const hands = Math.round(raw);
+  return Number.isFinite(hands)
+    ? Math.max(0, Math.min(MAX_SPREAD_HANDS, hands))
+    : 1;
+}
+
+/** Fixed-seed PRNG so identical inputs give identical simulation results. */
+function makeRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 export function baseEdge(g: Game): number {
   const deckAdj: Record<number, number> = {
@@ -51,7 +82,7 @@ export function baseEdge(g: Game): number {
 export const EDGE_PER_TC = 0.005;
 export const VARIANCE_PER_HAND = 1.32;
 
-/** Cards used by one simulated round of `seats` hands plus the dealer, played roughly by basic strategy. */
+/** Cards used by one simulated round of `seats` player hands plus the dealer, played roughly by basic strategy. */
 function playRound(
   shoe: Int8Array,
   pos: number,
@@ -112,6 +143,7 @@ export interface TcBucket {
   freq: number;
   edge: number;
   units: number;
+  hands: number;
 }
 
 export interface EvResult {
@@ -139,41 +171,54 @@ export function simulate(g: Game, b: Betting, shoes = 300000): EvResult {
         for (let k = 0; k < (v === 10 ? 4 : 1); k++) deck[i++] = v;
   }
   const tag = (v: number) => (v <= 6 ? 1 : v >= 10 ? -1 : 0);
-  const seats = 1 + g.players;
+  const unitsFor = (tc: number) => b.ramp[rampIndex(tc)] ?? 0;
+  const handsAt = (tc: number) => handsFor(b, tc);
+  const maxPlayerHands = Math.max(
+    0,
+    ...b.ramp.map((units, i) => (units > 0 ? handsFor(b, i) : 0)),
+  );
+  const maxSeats = Math.max(1, g.players + maxPlayerHands);
   const cut = Math.floor(n * g.penetration);
   const counts = new Map<number, number>();
   const sumTc = new Map<number, number>();
+  const random = makeRandom(0x9e3779b9);
   let rounds = 0;
   for (let s = 0; s < shoes; s++) {
     for (let i = n - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(random() * (i + 1));
       const t = deck[i];
       deck[i] = deck[j];
       deck[j] = t;
     }
     let pos = 0;
     let rc = 0;
-    while (pos < cut && n - pos > seats * 8 + 8) {
+    while (pos < cut && n - pos > maxSeats * 8 + 8) {
       const tc = rc / ((n - pos) / 52);
       const f = Math.max(-6, Math.min(10, Math.floor(tc + 1e-9)));
       counts.set(f, (counts.get(f) ?? 0) + 1);
       sumTc.set(f, (sumTc.get(f) ?? 0) + tc);
       rounds++;
+      const playerHands = unitsFor(f) > 0 ? handsAt(f) : 0;
+      // Keep cards flowing when heads-up and sitting out: use a shadow hand
+      // so skipped rounds don't stretch low counts and shrink high-count time.
+      const seats = Math.max(1, g.players + playerHands);
       const used = playRound(deck, pos, seats, g.h17);
       for (let k = pos; k < pos + used; k++) rc += tag(deck[k]);
       pos += used;
     }
   }
-  const unitsFor = (tc: number) => b.ramp[Math.max(0, Math.min(6, tc))] ?? 0;
   const buckets: TcBucket[] = [...counts.keys()]
     .sort((x, y) => x - y)
     .map((tc) => {
       const c = counts.get(tc)!;
+      const rawUnits = unitsFor(tc);
+      const hands = rawUnits > 0 ? handsAt(tc) : 0;
       return {
         tc,
         freq: c / rounds,
         edge: base + EDGE_PER_TC * (sumTc.get(tc)! / c),
-        units: unitsFor(tc),
+        units: hands > 0 ? rawUnits : 0,
+        hands,
       };
     });
   let ev = 0;
@@ -181,11 +226,17 @@ export function simulate(g: Game, b: Betting, shoes = 300000): EvResult {
   let betSum = 0;
   let played = 0;
   for (const k of buckets) {
-    const bet = k.units * b.unit;
-    ev += k.freq * k.edge * bet;
-    varSum += k.freq * VARIANCE_PER_HAND * bet * bet;
-    betSum += k.freq * bet;
-    if (k.units > 0) played += k.freq;
+    const bet = k.units * b.unit; // per hand
+    const h = k.hands;
+    const totalBet = h * bet;
+    ev += k.freq * k.edge * totalBet;
+    varSum +=
+      k.freq *
+      (VARIANCE_PER_HAND * h + HANDS_COVARIANCE * h * (h - 1)) *
+      bet *
+      bet;
+    betSum += k.freq * totalBet;
+    if (h > 0) played += k.freq;
   }
   const sd = Math.sqrt(varSum);
   const ror =

@@ -439,19 +439,20 @@ export function CasinoTrainer() {
             </button>
           </Row>
           {s.betting && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="w-28 text-sm text-white/50">Spread (units)</span>
-              <div className="grid flex-1 grid-cols-7 gap-1 text-center">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <span className="text-sm text-white/50 sm:w-28">Spread (units)</span>
+              <div className="grid min-w-0 flex-1 grid-cols-7 gap-1 text-center">
                 {RAMP_LABELS.map((l, i) => (
-                  <label key={l} className="block">
-                    <div className="font-mono text-xs text-white/50">TC {l}</div>
+                  <label key={l} className="block min-w-0">
+                    <div className="font-mono text-[10px] text-white/50 sm:text-xs">TC {l}</div>
                     <input
                       type="number"
                       min={0}
                       max={50}
                       value={s.ramp[i]}
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => set({ ramp: s.ramp.map((x, j) => (j === i ? Math.max(0, Math.round(Number(e.target.value))) : x)) })}
-                      className="w-full rounded-lg bg-white/10 py-1 text-center font-mono outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full min-w-0 rounded-lg bg-white/10 px-0.5 py-1 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500 sm:text-sm"
                     />
                   </label>
                 ))}
@@ -537,7 +538,7 @@ export function CasinoTrainer() {
             <div className="flex flex-wrap items-end justify-center gap-4">
               {view.seats.map((x, i) => (
                 <div key={i} className={`flex min-h-36 min-w-28 flex-col items-center justify-end gap-1 rounded-xl p-2 ${x.user ? "border-2 border-amber-300/70 bg-black/20" : "border border-white/10"}`}>
-                  <div className="flex gap-3">
+                  <div className="flex max-w-full flex-wrap justify-center gap-3">
                     {x.hands.map((h, hi) => (
                       <div key={hi} className={`flex flex-col items-center gap-1 rounded-lg ${x.user && x.hands.length > 1 && hi === x.active ? "ring-2 ring-amber-300" : ""}`}>
                         <CardRow cards={h.cards} size="md" />
@@ -633,7 +634,7 @@ function MistakeList({ mistakes, compact = false }: { mistakes: Mistake[]; compa
     return (
       <>
         {mistakes.map((m, i) => (
-          <div key={i} className="flex items-center gap-2 text-xs">
+          <div key={i} className="flex flex-wrap items-center gap-2 text-xs">
             {m.up && <PlayingCard card={m.up} size="sm" />}
             {m.player && <CardRow cards={m.player} size="sm" />}
             {!m.player && <span className="w-10 text-white/60">Bet</span>}

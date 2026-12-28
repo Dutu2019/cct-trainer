@@ -107,33 +107,51 @@ export function HistoryTable<K extends SessionKind>({
   sessions: StoredSession<K>[];
 }) {
   const cols = COLUMNS[kind] as Column<StoredSession<K>["summary"]>[];
+  const date = (x: StoredSession<K>) => new Date(x.created_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="text-xs text-white/50">
-          <tr>
-            <th className="py-1 pr-3">Date</th>
-            {cols.map((c) => (
-              <th key={c.label} title={c.title} className={`pr-3 ${c.right ? "text-right" : ""}`}>
-                {c.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="font-mono">
-          {sessions.map((x) => (
-            <tr key={x.id} className="border-t border-white/5">
-              <td className="py-1.5 pr-3 whitespace-nowrap">{new Date(x.created_at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
+    <>
+      <div className="space-y-2 lg:hidden">
+        {sessions.map((x) => (
+          <div key={x.id} className="rounded-xl border border-white/10 bg-white/5 p-3">
+            <div className="mb-2 font-mono text-xs text-white/50">{date(x)}</div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
               {cols.map((c) => (
-                <td key={c.label} className={`pr-3 whitespace-nowrap ${c.right ? "text-right" : ""}`}>
-                  {c.cell(x.summary)}
-                </td>
+                <div key={c.label} className="min-w-0">
+                  <dt className="text-[11px] text-white/40">{c.label}</dt>
+                  <dd className="break-words font-mono text-sm">{c.cell(x.summary)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <div className="hidden overflow-x-auto lg:block">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-white/50">
+            <tr>
+              <th className="py-1 pr-3">Date</th>
+              {cols.map((c) => (
+                <th key={c.label} title={c.title} className={`pr-3 ${c.right ? "text-right" : ""}`}>
+                  {c.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="font-mono">
+            {sessions.map((x) => (
+              <tr key={x.id} className="border-t border-white/5">
+                <td className="py-1.5 pr-3 whitespace-nowrap">{date(x)}</td>
+                {cols.map((c) => (
+                  <td key={c.label} className={`pr-3 whitespace-nowrap ${c.right ? "text-right" : ""}`}>
+                    {c.cell(x.summary)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

@@ -46,7 +46,7 @@ export function ActionButtons({
   }, [onPick, enabled, disabled]);
 
   return (
-    <div className="flex flex-wrap justify-center gap-2 sm:gap-3">
+    <div className="flex flex-wrap justify-center gap-1.5 sm:gap-3">
       {(Object.keys(ACTION_ICONS) as Action[]).map((a) => {
         const Icon = ACTION_ICONS[a];
         const isCorrect = correct === a;
