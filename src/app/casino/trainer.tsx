@@ -557,7 +557,7 @@ export function CasinoTrainer() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="space-y-3">
-          <div className="felt flex min-h-[460px] flex-col justify-between rounded-[2rem] p-6">
+          <div className="felt flex min-h-115 flex-col justify-between rounded-4xl p-6">
             <div className="flex flex-col items-center gap-2">
               <div
                 className={`rounded-2xl border-2 px-4 py-2 transition-all duration-200 ${
@@ -572,14 +572,15 @@ export function CasinoTrainer() {
             </div>
             <div className="flex flex-wrap items-end justify-center gap-4">
               {view.seats.map((x, i) => {
-                const isActive = view.activeSeat === i;
+                const split = x.hands.length > 1;
+                const isActive = view.activeSeat === i && !split;
                 return (
                   <div
                     key={i}
                     className={`relative flex min-h-36 min-w-28 flex-col items-center justify-end gap-1 rounded-xl border-2 p-2 transition-all duration-200 ${
                       isActive
                         ? "border-amber-300 bg-amber-300/10 shadow-[0_0_26px_rgba(252,211,77,0.4)]"
-                        : x.user
+                        : x.user && !split
                           ? "border-amber-300/40 bg-black/20"
                           : "border-white/10"
                     }`}
@@ -589,7 +590,9 @@ export function CasinoTrainer() {
                         <div
                           key={hi}
                           className={`flex flex-col items-center gap-1 rounded-lg ${
-                            isActive && x.hands.length > 1 && hi === x.active ? "ring-2 ring-amber-300" : ""
+                            view.activeSeat === i && split && hi === x.active
+                              ? "ring-2 ring-amber-300 shadow-[0_0_20px_rgba(252,211,77,0.45)]"
+                              : ""
                           }`}
                         >
                           <CardRow cards={h.cards} size="md" />
