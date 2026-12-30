@@ -34,6 +34,8 @@ interface View {
   dealer: Card[];
   holeHidden: boolean;
   seats: Seat[];
+  activeSeat: number | null;
+  dealerActive: boolean;
 }
 interface Stats {
   plays: number;
@@ -73,7 +75,7 @@ export function CasinoTrainer() {
   const [s, set] = useSettings("cct-table", DEFAULTS);
 
   const [phase, setPhase] = useState<"setup" | "play" | "results">("setup");
-  const [view, setView] = useState<View>({ dealer: [], holeHidden: true, seats: [] });
+  const [view, setView] = useState<View>({ dealer: [], holeHidden: true, seats: [], activeSeat: null, dealerActive: false });
   const [remaining, setRemaining] = useState(rules.decks * 52);
   const [rc, setRc] = useState(0);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
@@ -141,13 +143,21 @@ export function CasinoTrainer() {
     let seats: Seat[] = [];
     let dealer: Card[] = [];
     let holeHidden = true;
+    let activeSeat: number | null = null;
+    let dealerActive = false;
     let handsPlayed = 0;
     const st: Stats = { ...NO_STATS };
     const errs: Mistake[] = [];
     liveRef.current = { st, errs, saved: false };
 
     const render = () =>
-      setView({ dealer: [...dealer], holeHidden, seats: seats.map((x) => ({ ...x, hands: x.hands.map((h) => ({ ...h, cards: [...h.cards] })) })) });
+      setView({
+        dealer: [...dealer],
+        holeHidden,
+        seats: seats.map((x) => ({ ...x, hands: x.hands.map((h) => ({ ...h, cards: [...h.cards] })) })),
+        activeSeat,
+        dealerActive,
+      });
     const left = () => shoe.length - pos;
     const tcNow = () => count / (left() / 52);
     const see = (c: Card) => {
@@ -203,6 +213,8 @@ export function CasinoTrainer() {
         setBanner("New shoe");
       } else setBanner(null);
 
+      activeSeat = null;
+      dealerActive = false;
       seats = Array.from({ length: seatsN }, (_, i) => ({ user: i === userSeat, hands: [{ cards: [], bet: 1 }], active: 0 }));
       dealer = [];
       holeHidden = true;
@@ -213,7 +225,10 @@ export function CasinoTrainer() {
       const tcStart = tcNow();
       let bet = 1;
       if (betting) {
+        activeSeat = userSeat;
+        render();
         bet = await ask({ kind: "bet" });
+        activeSeat = null;
         const right = rampBet(ramp, tcStart);
         const ok = bet === right;
         st.bets++;
@@ -244,6 +259,8 @@ export function CasinoTrainer() {
       let insured = false;
 
       if (up === 11 && sitting) {
+        activeSeat = userSeat;
+        render();
         const tc = tcNow();
         insured = await ask({ kind: "insurance" });
         const right = takeInsurance(tc, level, rules);
@@ -256,21 +273,25 @@ export function CasinoTrainer() {
       }
 
       if (!(up >= 10 && dealerBJ)) {
-        for (const seat of seats) {
+        for (let si = 0; si < seats.length; si++) {
+          const seat = seats[si];
           if (!seat.user) {
             const h = seat.hands[0];
             if (handInfo(h.cards).blackjack) continue;
+            activeSeat = si;
+            render();
             for (;;) {
               if (handInfo(h.cards).total >= 21) break;
               const a = basicAction(h.cards, up, rules, { double: h.cards.length === 2, split: false, surrender: false });
-              if (a === "S") break;
               await sleep(speedRef.current);
+              if (a === "S") break;
               h.cards.push(draw());
               render();
               if (a === "D") break;
             }
             continue;
           }
+          activeSeat = si;
           for (let hi = 0; hi < seat.hands.length; hi++) {
             seat.active = hi;
             render();
@@ -321,7 +342,12 @@ export function CasinoTrainer() {
         }
       }
 
+      // Pause before the dealer takes over so the last action is easy to follow.
+      await sleep(Math.max(450, speedRef.current));
+
       // Dealer
+      activeSeat = null;
+      dealerActive = true;
       holeHidden = false;
       see(dealer[1]);
       render();
@@ -334,6 +360,7 @@ export function CasinoTrainer() {
           await sleep(speedRef.current);
         }
       }
+      dealerActive = false;
 
       // Settle
       const d = handInfo(dealer);
@@ -532,29 +559,54 @@ export function CasinoTrainer() {
         <div className="space-y-3">
           <div className="felt flex min-h-[460px] flex-col justify-between rounded-[2rem] p-6">
             <div className="flex flex-col items-center gap-2">
-              <CardRow cards={view.dealer} hideSecond={view.holeHidden} />
+              <div
+                className={`rounded-2xl border-2 px-4 py-2 transition-all duration-200 ${
+                  view.dealerActive
+                    ? "border-amber-300 bg-amber-300/10 shadow-[0_0_26px_rgba(252,211,77,0.4)]"
+                    : "border-transparent"
+                }`}
+              >
+                <CardRow cards={view.dealer} hideSecond={view.holeHidden} />
+              </div>
               {banner && <div className="text-sm text-amber-300">{banner}</div>}
             </div>
             <div className="flex flex-wrap items-end justify-center gap-4">
-              {view.seats.map((x, i) => (
-                <div key={i} className={`flex min-h-36 min-w-28 flex-col items-center justify-end gap-1 rounded-xl p-2 ${x.user ? "border-2 border-amber-300/70 bg-black/20" : "border border-white/10"}`}>
-                  <div className="flex max-w-full flex-wrap justify-center gap-3">
-                    {x.hands.map((h, hi) => (
-                      <div key={hi} className={`flex flex-col items-center gap-1 rounded-lg ${x.user && x.hands.length > 1 && hi === x.active ? "ring-2 ring-amber-300" : ""}`}>
-                        <CardRow cards={h.cards} size="md" />
-                        {x.user && (
-                          <div className="flex items-center gap-1 font-mono text-xs">
-                            <Coins className="size-3" /> {h.bet * (h.doubled ? 2 : 1)}
-                            {h.outcome !== undefined && (
-                              <span className={h.outcome > 0 ? "text-emerald-300" : h.outcome < 0 ? "text-rose-300" : "text-white/60"}>{signed(h.outcome, h.outcome % 1 ? 1 : 0)}</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+              {view.seats.map((x, i) => {
+                const isActive = view.activeSeat === i;
+                return (
+                  <div
+                    key={i}
+                    className={`relative flex min-h-36 min-w-28 flex-col items-center justify-end gap-1 rounded-xl border-2 p-2 transition-all duration-200 ${
+                      isActive
+                        ? "border-amber-300 bg-amber-300/10 shadow-[0_0_26px_rgba(252,211,77,0.4)]"
+                        : x.user
+                          ? "border-amber-300/40 bg-black/20"
+                          : "border-white/10"
+                    }`}
+                  >
+                    <div className="flex max-w-full flex-wrap justify-center gap-3">
+                      {x.hands.map((h, hi) => (
+                        <div
+                          key={hi}
+                          className={`flex flex-col items-center gap-1 rounded-lg ${
+                            isActive && x.hands.length > 1 && hi === x.active ? "ring-2 ring-amber-300" : ""
+                          }`}
+                        >
+                          <CardRow cards={h.cards} size="md" />
+                          {x.user && (
+                            <div className="flex items-center gap-1 font-mono text-xs">
+                              <Coins className="size-3" /> {h.bet * (h.doubled ? 2 : 1)}
+                              {h.outcome !== undefined && (
+                                <span className={h.outcome > 0 ? "text-emerald-300" : h.outcome < 0 ? "text-rose-300" : "text-white/60"}>{signed(h.outcome, h.outcome % 1 ? 1 : 0)}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
           <div className="flex min-h-8 justify-center">
