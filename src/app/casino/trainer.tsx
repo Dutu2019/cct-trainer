@@ -557,7 +557,7 @@ export function CasinoTrainer() {
 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="space-y-3">
-          <div className="felt flex min-h-[460px] flex-col justify-between rounded-[2rem] p-6">
+          <div className="felt flex min-h-115 flex-col justify-between rounded-4xl p-6">
             <div className="flex flex-col items-center gap-2">
               <div
                 className={`rounded-2xl border-2 px-4 py-2 transition-all duration-200 ${
