@@ -8,7 +8,7 @@ import { SessionHistory } from "@/components/SessionHistory";
 import { Shoe } from "@/components/Shoe";
 import { type Card, buildShoe, cardValue, handInfo, hiLo } from "@/lib/cards";
 import { LEVELS, LEVEL_LABEL, type Level, deviationTitle, indexAction, signed, takeInsurance } from "@/lib/deviations";
-import { RAMP_LABELS } from "@/lib/ev";
+import { TABLE_RAMP_LABELS } from "@/lib/ev";
 import { saveSession } from "@/lib/history";
 import { useSettings } from "@/lib/persist";
 import { rulesLabel } from "@/lib/rules";
@@ -469,7 +469,7 @@ export function CasinoTrainer() {
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <span className="text-sm text-white/50 sm:w-28">Spread (units)</span>
               <div className="grid min-w-0 flex-1 grid-cols-7 gap-1 text-center">
-                {RAMP_LABELS.map((l, i) => (
+                {TABLE_RAMP_LABELS.map((l, i) => (
                   <label key={l} className="block min-w-0">
                     <div className="font-mono text-[10px] text-white/50 sm:text-xs">TC {l}</div>
                     <input

@@ -8,6 +8,9 @@ import {
   type Game,
   MAX_SPREAD_HANDS,
   RAMP_LABELS,
+  normalizeHands,
+  normalizeRamp,
+  normalizeSitOutAt,
   simulate,
 } from "@/lib/ev";
 import { useSettings } from "@/lib/persist";
@@ -25,17 +28,18 @@ const GAME: Game = {
 };
 const BET: Betting = {
   unit: 25,
-  ramp: [1, 1, 2, 4, 6, 8, 8],
-  hands: [1, 1, 1, 1, 1, 1, 1],
+  ramp: [1, 1, 1, 1, 1, 1, 2, 4, 6, 8, 8],
+  hands: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  sitOutAt: null,
   bankroll: 10000,
   roundsPerHour: 100,
 };
 const PRESETS: [string, number[]][] = [
-  ["1-5", [1, 1, 2, 3, 4, 5, 5]],
-  ["1-8", [1, 1, 2, 4, 6, 8, 8]],
-  ["1-10", [1, 1, 2, 4, 6, 8, 10]],
-  ["1-12", [1, 2, 4, 6, 8, 10, 12]],
-  ["1-15", [1, 2, 4, 8, 10, 12, 15]],
+  ["1-5", [1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5]],
+  ["1-8", [1, 1, 1, 1, 1, 1, 2, 4, 6, 8, 8]],
+  ["1-10", [1, 1, 1, 1, 1, 1, 2, 4, 6, 8, 10]],
+  ["1-12", [1, 1, 1, 1, 1, 2, 4, 6, 8, 10, 12]],
+  ["1-15", [1, 1, 1, 1, 1, 2, 4, 8, 10, 12, 15]],
 ];
 
 const money = (x: number) =>
@@ -129,12 +133,12 @@ export function EvCalculator() {
   const [bet, b] = useSettings("cct-ev-bet", BET);
   const [result, setResult] = useState<EvResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const spreadHands = RAMP_LABELS.map((_, i) =>
-    Math.max(
-      0,
-      Math.min(MAX_SPREAD_HANDS, Math.round(bet.hands?.[i] ?? 1)),
-    ),
+  const ramp = normalizeRamp(bet.ramp);
+  const spreadHands = normalizeHands(bet.hands).map((x) =>
+    Math.max(0, Math.min(MAX_SPREAD_HANDS, Math.round(x))),
   );
+  const sitOutAt = normalizeSitOutAt(bet.sitOutAt);
+  const ghostAt = (tc: number) => sitOutAt !== null && tc <= sitOutAt;
 
   const run = () => {
     setBusy(true);
@@ -262,73 +266,118 @@ export function EvCalculator() {
           <div className="space-y-2 pt-2">
             <div className="flex flex-wrap items-center gap-1 text-sm text-white/60">
               <span className="mr-auto">Bet spread</span>
-              {PRESETS.map(([name, ramp]) => (
+              {PRESETS.map(([name, presetRamp]) => (
                 <button
                   key={name}
                   type="button"
-                  onClick={() => b({ ramp })}
-                  className={`rounded-md px-2 py-0.5 text-xs font-semibold ${bet.ramp.join() === ramp.join() ? "bg-emerald-600 text-white" : "bg-white/10"}`}
+                  onClick={() => b({ ramp: presetRamp })}
+                  className={`rounded-md px-2 py-0.5 text-xs font-semibold ${ramp.join() === presetRamp.join() ? "bg-emerald-600 text-white" : "bg-white/10"}`}
                 >
                   {name}
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] items-center gap-1 text-center">
+            <div className="grid grid-cols-[1.5rem_repeat(11,minmax(0,1fr))] items-center gap-x-0.5 gap-y-1 text-center sm:grid-cols-[2rem_repeat(11,minmax(0,1fr))] sm:gap-1">
+              <div />
+              {RAMP_LABELS.map((l, i) => {
+                const tc = i - 4;
+                if (tc >= 0) return <div key={`sit-${l}`} />;
+                const selected = sitOutAt === tc;
+                const ghost = ghostAt(tc);
+                return (
+                  <button
+                    key={`sit-${l}`}
+                    type="button"
+                    title={`Sit out at true count ${l} and below with ghost hands (no bet)`}
+                    aria-label={`Sit out at true count ${l} and below with ghost hands`}
+                    aria-pressed={selected}
+                    onClick={() => b({ sitOutAt: selected ? null : tc })}
+                    className={`min-w-0 rounded px-0 py-0.5 text-[8px] font-semibold leading-none sm:text-[10px] ${
+                      selected
+                        ? "bg-rose-600 text-white"
+                        : ghost
+                          ? "bg-rose-600/25 text-rose-200 hover:bg-rose-600/40"
+                          : "bg-white/10 text-white/40 hover:bg-white/20 hover:text-white"
+                    }`}
+                  >
+                    Sit
+                  </button>
+                );
+              })}
               <div />
               {RAMP_LABELS.map((l) => (
-                <div key={l} className="font-mono text-xs text-white/50">
+                <div key={l} className="truncate font-mono text-[8px] text-white/50 sm:text-xs">
                   {l}
                 </div>
               ))}
-              <div className="text-left text-[10px] uppercase tracking-wide text-white/40">
+              <div className="text-left text-[9px] uppercase tracking-wide text-white/40 sm:text-[10px]">
                 Units
               </div>
-              {RAMP_LABELS.map((l, i) => (
-                <input
-                  key={l}
-                  type="number"
-                  min={0}
-                  value={bet.ramp[i]}
-                  title={`Units per hand at true count ${l} (0 = sit out)`}
-                  aria-label={`Units per hand at true count ${l}`}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) =>
-                    b({
-                      ramp: bet.ramp.map((x, j) =>
-                        j === i ? Number(e.target.value) : x,
-                      ),
-                    })
-                  }
-                  className="w-full min-w-0 rounded-lg bg-white/10 px-0.5 py-1 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500 sm:text-sm"
-                />
-              ))}
-              <div className="text-left text-[10px] uppercase tracking-wide text-white/40">
+              {RAMP_LABELS.map((l, i) => {
+                const ghost = ghostAt(i - 4);
+                return (
+                  <input
+                    key={l}
+                    type="number"
+                    min={0}
+                    value={ghost ? 0 : ramp[i]}
+                    disabled={ghost}
+                    title={
+                      ghost
+                        ? `Ghost hand at true count ${l} (no bet)`
+                        : `Units per hand at true count ${l} (0 = sit out)`
+                    }
+                    aria-label={`Units per hand at true count ${l}`}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) =>
+                      b({
+                        ramp: ramp.map((x, j) =>
+                          j === i ? Number(e.target.value) : x,
+                        ),
+                      })
+                    }
+                    className="w-full min-w-0 appearance-none rounded-lg bg-white/10 px-0 py-1 text-center font-mono text-[10px] outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-35 sm:px-0.5 sm:text-sm"
+                  />
+                );
+              })}
+              <div className="text-left text-[9px] uppercase tracking-wide text-white/40 sm:text-[10px]">
                 Hands
               </div>
-              {RAMP_LABELS.map((l, i) => (
-                <input
-                  key={l}
-                  type="number"
-                  min={0}
-                  max={MAX_SPREAD_HANDS}
-                  value={spreadHands[i]}
-                  title={`Hands played at true count ${l} (0 = sit out)`}
-                  aria-label={`Hands played at true count ${l}`}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) =>
-                    b({
-                      hands: spreadHands.map((x, j) =>
-                        j === i ? Number(e.target.value) : x,
-                      ),
-                    })
-                  }
-                  className="w-full min-w-0 rounded-lg bg-white/10 px-0.5 py-1 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-emerald-500 sm:text-sm"
-                />
-              ))}
+              {RAMP_LABELS.map((l, i) => {
+                const ghost = ghostAt(i - 4);
+                return (
+                  <input
+                    key={l}
+                    type="number"
+                    min={0}
+                    max={MAX_SPREAD_HANDS}
+                    value={ghost ? 0 : spreadHands[i]}
+                    disabled={ghost}
+                    title={
+                      ghost
+                        ? `Ghost hand at true count ${l} (no bet)`
+                        : `Hands played at true count ${l} (0 = sit out)`
+                    }
+                    aria-label={`Hands played at true count ${l}`}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) =>
+                      b({
+                        hands: spreadHands.map((x, j) =>
+                          j === i ? Number(e.target.value) : x,
+                        ),
+                      })
+                    }
+                    className="w-full min-w-0 appearance-none rounded-lg bg-white/10 px-0 py-1 text-center font-mono text-[10px] outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-35 sm:px-0.5 sm:text-sm"
+                  />
+                );
+              })}
             </div>
             <p className="text-[11px] text-white/40">
-              Units are per hand; 0 units or 0 hands sits out. Example: 1 hand
-              of $15 up to 2 hands of $300 with a $15 unit and 20 units at +6.
+              Units are per hand; 0 units or 0 hands sits out. Click Sit above a
+              negative count to sit out at that count and below: those rounds
+              become ghost hands (no bet) and keep the shoe moving as if you
+              left the shoe. Example: 1 hand of $15 up to 2 hands of $300 with a
+              $15 unit and 20 units at +6.
             </p>
           </div>
           <button
@@ -389,36 +438,41 @@ export function EvCalculator() {
               How often each true count comes up, with your edge and bet there
             </div>
             <div className="flex h-48 items-end gap-0 sm:gap-1">
-              {result.buckets.map((k) => (
-                <div
-                  key={k.tc}
-                  className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
-                  title={`TC ${k.tc}: ${pct(k.freq, 1)} of rounds, edge ${pct(k.edge)}, ${
-                    k.hands > 0
-                      ? `bet ${k.hands} × ${money(k.units * bet.unit)} per hand (${money(k.hands * k.units * bet.unit)} total)`
-                      : "sit out"
-                  }`}
-                >
-                  <div className="font-mono text-[8px] text-white/50 sm:text-[10px]">
-                    <span className="hidden sm:inline">{pct(k.freq, 1)}</span>
-                    <span className="sm:hidden">{pctShort(k.freq)}</span>
-                  </div>
+              {result.buckets.map((k) => {
+                const label = RAMP_LABELS[k.tc + 4];
+                return (
                   <div
-                    className={`w-full rounded-t ${k.edge > 0 ? "bg-emerald-500" : "bg-rose-500/70"}`}
-                    style={{ height: `${(k.freq / maxFreq) * 120}px` }}
-                  />
-                  <div className="font-mono text-[8px] sm:text-xs">
-                    {k.tc > 0 ? `+${k.tc}` : k.tc}
+                    key={k.tc}
+                    className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1"
+                    title={`TC ${label}: ${pct(k.freq, 1)} of rounds, edge ${pct(k.edge)}, ${
+                      k.ghost
+                        ? "ghost hand (no bet)"
+                        : k.hands > 0
+                          ? `bet ${k.hands} × ${money(k.units * bet.unit)} per hand (${money(k.hands * k.units * bet.unit)} total)`
+                          : "sit out"
+                    }`}
+                  >
+                    <div className="font-mono text-[8px] text-white/50 sm:text-[10px]">
+                      <span className="hidden sm:inline">{pct(k.freq, 1)}</span>
+                      <span className="sm:hidden">{pctShort(k.freq)}</span>
+                    </div>
+                    <div
+                      className={`w-full rounded-t ${k.edge > 0 ? "bg-emerald-500" : "bg-rose-500/70"}`}
+                      style={{ height: `${(k.freq / maxFreq) * 120}px` }}
+                    />
+                    <div className="font-mono text-[8px] sm:text-xs">{label}</div>
+                    <div className="max-w-full truncate font-mono text-[8px] text-amber-300 sm:text-[10px]">
+                      {k.ghost
+                        ? "ghost"
+                        : k.hands === 0
+                          ? "0"
+                          : k.hands > 1
+                            ? `${k.hands}×${k.units}`
+                            : `${k.units}u`}
+                    </div>
                   </div>
-                  <div className="max-w-full truncate font-mono text-[8px] text-amber-300 sm:text-[10px]">
-                    {k.hands === 0
-                      ? "0"
-                      : k.hands > 1
-                        ? `${k.hands}×${k.units}`
-                        : `${k.units}u`}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
           <div className="space-y-1 text-xs text-white/40">
@@ -427,8 +481,9 @@ export function EvCalculator() {
               variance of 1.32 units² per hand with 0.48 covariance between
               simultaneous hands, and true count frequencies from{" "}
               {Math.round(18000 / game.decks).toLocaleString()} simulated shoes
-              (including the extra hands in your spread). Risk of ruin = e^(−2 ·
-              EV · bankroll ÷ variance), for an unlimited session.
+              (including the extra hands in your spread and ghost hands). Risk
+              of ruin = e^(−2 · EV · bankroll ÷ variance), for an unlimited
+              session.
             </p>
             <p>
               Checked against published simulations: for 6 decks, S17, DAS,
