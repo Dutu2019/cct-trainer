@@ -6,7 +6,8 @@
  *  - variance about 1.32 squared units per hand (plus 0.48 covariance for
  *    simultaneous hands),
  *  - bet spread hands are played per hand and change how many hands are dealt
- *    in the shoe simulation.
+ *    in the shoe simulation; a negative-count sit-out threshold deals no-bet
+ *    ghost hands from that count down.
  */
 export interface Game {
   decks: number;
@@ -22,28 +23,72 @@ export interface Game {
 
 export interface Betting {
   unit: number; // $ per unit (table minimum)
-  /** Units bet per hand by floored true count: index 0 = TC <= 0, 1..5 = TC 1..5, 6 = TC >= 6. 0 = sit out. */
+  /** Units bet per hand by floored true count: index 0 = TC <= -4, 1..9 = -3..+5, 10 = TC >= +6. 0 = sit out. */
   ramp: number[];
   /** Hands played by floored true count. Missing = one hand; 0 = sit out. */
   hands?: number[];
+  /** Sit out at this true count and below (-4..-1) with ghost hands. null/undefined = off. */
+  sitOutAt?: number | null;
   bankroll: number;
   roundsPerHour: number;
 }
 
-export const RAMP_LABELS = ["≤0", "+1", "+2", "+3", "+4", "+5", "≥+6"];
+/** True counts split out in the EV bet spread: <= -4, -3, -2, -1, 0, +1..+5, >= +6. */
+export const RAMP_LABELS = ["≤-4", "-3", "-2", "-1", "0", "+1", "+2", "+3", "+4", "+5", "≥+6"];
+/** The simpler ramp used by the table trainer. */
+export const TABLE_RAMP_LABELS = ["≤0", "+1", "+2", "+3", "+4", "+5", "≥+6"];
 export const MAX_SPREAD_HANDS = 4;
 /** Covariance (in squared units) between two simultaneous hands, mostly from the shared dealer hand. */
 export const HANDS_COVARIANCE = 0.48;
 
-const rampIndex = (tc: number) => Math.max(0, Math.min(6, tc));
+const RAMP_MIN = -4;
+const RAMP_SIZE = RAMP_LABELS.length;
+const LEGACY_RAMP_SIZE = TABLE_RAMP_LABELS.length;
 
-/** Clamped hand count for a true count bucket (0 = sit out). */
+const rampIndex = (tc: number) =>
+  Math.max(0, Math.min(RAMP_SIZE - 1, Math.floor(tc + 1e-9) - RAMP_MIN));
+
+function spreadValue(values: number[] | undefined, i: number, fallback: number): number {
+  if (!values) return fallback;
+  if (values.length === RAMP_SIZE) return values[i] ?? fallback;
+  if (values.length === LEGACY_RAMP_SIZE) {
+    // Old layout: ≤0, +1..+5, ≥+6. Spread the ≤0 value across all new ≤0 buckets.
+    return values[i <= 4 ? 0 : i - 4] ?? fallback;
+  }
+  return values[i] ?? fallback;
+}
+
+/** Expands old 7-bucket settings into the 11-bucket EV spread. */
+export function normalizeRamp(ramp: number[] | undefined): number[] {
+  return RAMP_LABELS.map((_, i) => spreadValue(ramp, i, 0));
+}
+
+/** Expands old 7-bucket hand settings into the 11-bucket EV spread. */
+export function normalizeHands(hands: number[] | undefined): number[] {
+  return RAMP_LABELS.map((_, i) => spreadValue(hands, i, 1));
+}
+
+/** Valid sit-out thresholds are the negative spread counts, -4 through -1. */
+export function normalizeSitOutAt(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const n = Math.round(value);
+  return n >= RAMP_MIN && n <= -1 ? n : null;
+}
+
+function isGhostBucket(b: Betting, i: number): boolean {
+  const threshold = normalizeSitOutAt(b.sitOutAt);
+  return threshold !== null && i + RAMP_MIN <= threshold;
+}
+
+const clampHands = (raw: number | undefined) => {
+  const hands = Math.round(raw ?? 1);
+  return Number.isFinite(hands) ? Math.max(0, Math.min(MAX_SPREAD_HANDS, hands)) : 1;
+};
+
+/** Clamped hand count for a true count bucket (0 = sit out or ghost hand). */
 export function handsFor(b: Betting, tc: number): number {
-  const raw = b.hands?.[rampIndex(tc)] ?? 1;
-  const hands = Math.round(raw);
-  return Number.isFinite(hands)
-    ? Math.max(0, Math.min(MAX_SPREAD_HANDS, hands))
-    : 1;
+  const i = rampIndex(tc);
+  return isGhostBucket(b, i) ? 0 : clampHands(spreadValue(b.hands, i, 1));
 }
 
 /** Fixed-seed PRNG so identical inputs give identical simulation results. */
@@ -139,11 +184,13 @@ function playRound(
 }
 
 export interface TcBucket {
-  tc: number; // floored, clamped to -6..+10 for display
+  tc: number; // bucket representative: -4 (≤-4) through +6 (≥+6)
   freq: number;
   edge: number;
   units: number;
   hands: number;
+  /** Counts at or below the sit-out threshold are dealt as no-bet ghost hands. */
+  ghost: boolean;
 }
 
 export interface EvResult {
@@ -171,16 +218,25 @@ export function simulate(g: Game, b: Betting, shoes = 300000): EvResult {
         for (let k = 0; k < (v === 10 ? 4 : 1); k++) deck[i++] = v;
   }
   const tag = (v: number) => (v <= 6 ? 1 : v >= 10 ? -1 : 0);
-  const unitsFor = (tc: number) => b.ramp[rampIndex(tc)] ?? 0;
-  const handsAt = (tc: number) => handsFor(b, tc);
+  const configuredHands = (i: number) =>
+    clampHands(spreadValue(b.hands, i, 1));
+  const unitsAt = (i: number) => {
+    if (isGhostBucket(b, i)) return 0;
+    const raw = spreadValue(b.ramp, i, 0);
+    return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+  };
+  const handsAt = (i: number) => {
+    const units = unitsAt(i);
+    return units > 0 ? configuredHands(i) : 0;
+  };
   const maxPlayerHands = Math.max(
     0,
-    ...b.ramp.map((units, i) => (units > 0 ? handsFor(b, i) : 0)),
+    ...RAMP_LABELS.map((_, i) => (isGhostBucket(b, i) ? 1 : handsAt(i))),
   );
   const maxSeats = Math.max(1, g.players + maxPlayerHands);
   const cut = Math.floor(n * g.penetration);
-  const counts = new Map<number, number>();
-  const sumTc = new Map<number, number>();
+  const counts = new Array<number>(RAMP_SIZE).fill(0);
+  const sumTc = new Array<number>(RAMP_SIZE).fill(0);
   const random = makeRandom(0x9e3779b9);
   let rounds = 0;
   for (let s = 0; s < shoes; s++) {
@@ -194,33 +250,36 @@ export function simulate(g: Game, b: Betting, shoes = 300000): EvResult {
     let rc = 0;
     while (pos < cut && n - pos > maxSeats * 8 + 8) {
       const tc = rc / ((n - pos) / 52);
-      const f = Math.max(-6, Math.min(10, Math.floor(tc + 1e-9)));
-      counts.set(f, (counts.get(f) ?? 0) + 1);
-      sumTc.set(f, (sumTc.get(f) ?? 0) + tc);
+      const idx = rampIndex(tc);
+      counts[idx]++;
+      sumTc[idx] += tc;
       rounds++;
-      const playerHands = unitsFor(f) > 0 ? handsAt(f) : 0;
+      const ghost = isGhostBucket(b, idx);
+      const playerHands = handsAt(idx);
+      const ghostHands = ghost ? 1 : 0;
       // Keep cards flowing when heads-up and sitting out: use a shadow hand
       // so skipped rounds don't stretch low counts and shrink high-count time.
-      const seats = Math.max(1, g.players + playerHands);
+      // Ghost hands do the same for counts at or below the sit-out threshold.
+      const seats = Math.max(1, g.players + playerHands + ghostHands);
       const used = playRound(deck, pos, seats, g.h17);
       for (let k = pos; k < pos + used; k++) rc += tag(deck[k]);
       pos += used;
     }
   }
-  const buckets: TcBucket[] = [...counts.keys()]
-    .sort((x, y) => x - y)
-    .map((tc) => {
-      const c = counts.get(tc)!;
-      const rawUnits = unitsFor(tc);
-      const hands = rawUnits > 0 ? handsAt(tc) : 0;
-      return {
-        tc,
-        freq: c / rounds,
-        edge: base + EDGE_PER_TC * (sumTc.get(tc)! / c),
-        units: hands > 0 ? rawUnits : 0,
-        hands,
-      };
-    });
+  const buckets: TcBucket[] = RAMP_LABELS.map((_, i) => {
+    const c = counts[i];
+    const ghost = isGhostBucket(b, i);
+    const rawUnits = ghost ? 0 : Math.max(0, spreadValue(b.ramp, i, 0));
+    const hands = ghost ? 0 : rawUnits > 0 ? configuredHands(i) : 0;
+    return {
+      tc: i + RAMP_MIN,
+      freq: rounds ? c / rounds : 0,
+      edge: c ? base + EDGE_PER_TC * (sumTc[i] / c) : base,
+      units: hands > 0 ? rawUnits : 0,
+      hands,
+      ghost,
+    };
+  });
   let ev = 0;
   let varSum = 0;
   let betSum = 0;

@@ -9,7 +9,7 @@ A Next.js + Tailwind web app for getting good at Hi-Lo card counting in blackjac
 | Deviation drills | Hands with the true count, or running count + decks left, played by the index chart. |
 | Count and decks trainer | Auto-dealt rounds with a shoe and discard tray picture. Play your hand by auto-deal, basic strategy, or deviations (easy–expert), and answer running count / decks left (1 or ½ deck precision) questions on a schedule. |
 | All-in-one table | A table with other players: bet by the count, insure and play by the indices. |
-| EV and risk of ruin | Game rules + spread (hands and units per true count) + bankroll → EV/hour, SD, risk of ruin, true count frequencies. |
+| EV and risk of ruin | Game rules + spread (hands and units per true count from ≤-4 to ≥+6, optional negative-count sit-out with ghost hands) + bankroll → EV/hour, SD, risk of ruin, true count frequencies. |
 
 Table rules (decks, H17/S17, DAS, surrender) are set from the gear in the header and saved in the browser.
 
